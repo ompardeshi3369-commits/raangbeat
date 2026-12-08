@@ -5,9 +5,10 @@ interface VolumeBarProps {
   value: number;
   onChange: (value: number) => void;
   className?: string;
+  variant?: "default" | "white";
 }
 
-export function VolumeBar({ value, onChange, className }: VolumeBarProps) {
+export function VolumeBar({ value, onChange, className, variant = "default" }: VolumeBarProps) {
   const [isDragging, setIsDragging] = useState(false);
   const [internalValue, setInternalValue] = useState(value);
   const trackRef = useRef<HTMLDivElement>(null);
@@ -90,7 +91,14 @@ export function VolumeBar({ value, onChange, className }: VolumeBarProps) {
         className="absolute inset-y-0 left-0 rounded-full overflow-hidden transition-[width] duration-75"
         style={{ width: `${percent}%` }}
       >
-        <div className="absolute inset-0 rounded-full bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 shadow-[0_0_12px_rgba(236,72,153,0.5)]" />
+        <div
+          className={cn(
+            "absolute inset-0 rounded-full",
+            variant === "white"
+              ? "bg-gradient-to-r from-white/70 via-white to-white shadow-[0_0_10px_rgba(255,255,255,0.7)]"
+              : "bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 shadow-[0_0_12px_rgba(236,72,153,0.5)]"
+          )}
+        />
       </div>
 
       {/* Thumb - Transparent with border */}

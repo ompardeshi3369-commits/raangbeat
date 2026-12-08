@@ -112,7 +112,14 @@ export function SeekBar({
         )}
         style={{ width: `${percent}%` }}
       >
-        <div className="absolute inset-0 rounded-full bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 shadow-[0_0_12px_rgba(236,72,153,0.5)]" />
+        <div
+          className={cn(
+            "absolute inset-0 rounded-full",
+            size === "fullscreen"
+              ? "bg-gradient-to-r from-white/70 via-white to-white shadow-[0_0_12px_rgba(255,255,255,0.8)]"
+              : "bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 shadow-[0_0_12px_rgba(236,72,153,0.5)]"
+          )}
+        />
       </div>
 
       {/* Thumb - Transparent with border */}

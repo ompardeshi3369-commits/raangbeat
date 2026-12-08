@@ -87,6 +87,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Audio API Refs
   const audioContextRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const [analyser, setAnalyser] = useState<AnalyserNode | null>(null);
   const sourceRef = useRef<MediaElementAudioSourceNode | null>(null);
 
   // Load songs - now optional, pages can set their own queue
@@ -192,6 +193,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
         audioContextRef.current = context;
         analyserRef.current = analyser;
+        setAnalyser(analyser);
         sourceRef.current = source;
         console.log("Web Audio API initialized");
       } catch (err) {
@@ -311,6 +313,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       }
 
       audioRef.current.src = audioUrl || "";
+      if (audioContextRef.current && audioContextRef.current.state === "suspended") {
+        audioContextRef.current.resume().catch(() => {});
+      }
       audioRef.current.play().catch((err) => {
         console.error("Playback error:", err);
       });
@@ -326,6 +331,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   };
 
   const resumeTrack = () => {
+    if (audioContextRef.current && audioContextRef.current.state === "suspended") {
+      audioContextRef.current.resume().catch(() => {});
+    }
     audioRef.current?.play();
     setIsPlaying(true);
   };
@@ -552,7 +560,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         setQueue,
         loadSongs,
         setSleepTimer,
-        analyser: analyserRef.current,
+        analyser: analyser || analyserRef.current,
       }}
     >
       {children}

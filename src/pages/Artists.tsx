@@ -167,7 +167,7 @@ const formatFollowers = (count: string | number | undefined): string => {
 // Followed Artist Card — premium animated variant
 function FollowedArtistCard({ artist }: { artist: JioSaavnArtist }) {
   return (
-    <Link to={`/artist/${artist.id}`}>
+    <Link to={`/artist/${artist.id}`} state={{ preloadedArtist: artist }}>
       <div className="group relative flex flex-col items-center text-center p-5 rounded-2xl transition-all duration-500 hover:scale-[1.04] cursor-pointer overflow-hidden">
         {/* Animated gradient background */}
         <div className="absolute inset-0 rounded-2xl bg-gradient-to-br from-primary/20 via-accent/10 to-primary/20 opacity-80 group-hover:opacity-100 transition-opacity" />
@@ -423,7 +423,7 @@ export default function Artists() {
               <div className="space-y-8">
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-6">
                   {popularArtists.map((artist) => (
-                    <Link key={artist.id} to={`/artist/${artist.id}`}>
+                    <Link key={artist.id} to={`/artist/${artist.id}`} state={{ preloadedArtist: artist }}>
                       <GlassCard className="p-4 text-center group" hover>
                         <div className="relative mb-4">
                           <img

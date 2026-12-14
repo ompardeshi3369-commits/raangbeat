@@ -1,13 +1,13 @@
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { ScrollArea } from "@/components/ui/scroll-area";
-import { ListMusic, Play, X, ArrowUp, ArrowDown, Music2, Radio, Plus, Sparkles, Loader2, UserCircle2 } from "lucide-react";
+import { ListMusic, Play, X, ArrowUp, ArrowDown, Music2, Radio, Plus, Sparkles, Loader2, UserCircle2, GripVertical } from "lucide-react";
 import { usePlayer, Track } from "@/contexts/PlayerContext";
 import { jiosaavnApi, JioSaavnTrack } from "@/lib/jiosaavn";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { cn } from "@/lib/utils";
 import { useState, useEffect, useRef } from "react";
-import { deduplicateSongs } from "@/lib/musicUtils";
+import { deduplicateSongs, inferTrackMood, isDevotionalContent } from "@/lib/musicUtils";
 
 interface QueueModalProps {
   isOpen: boolean;
@@ -37,6 +37,8 @@ export function QueueModal({ isOpen, onClose }: QueueModalProps) {
   const [isLoadingRecs, setIsLoadingRecs] = useState(false);
   const [addedIds, setAddedIds] = useState<Set<string>>(new Set());
   const lastFetchedId = useRef<string | null>(null);
+  const [draggedIndex, setDraggedIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   // Fetch recommendations when modal opens or current track changes
   useEffect(() => {
@@ -54,11 +56,14 @@ export function QueueModal({ isOpen, onClose }: QueueModalProps) {
       const queueIds = new Set(queue.map(t => t.id));
       queueIds.add(track.id);
 
+      const resolvedMood = inferTrackMood(track.title, track.artist, track.mood, track.tags);
+      const isSourceDevotional = resolvedMood === "devotional" || isDevotionalContent(track.title, track.artist);
+
       // Fetch in parallel: songs by same artist + songs by mood
       const [artistRes, moodRes] = await Promise.allSettled([
-        jiosaavnApi.searchSongs(track.artist, 1, 20),
-        track.mood
-          ? jiosaavnApi.getSongsByMood(track.mood, 1, 20)
+        jiosaavnApi.searchSongs(resolvedMood ? `${track.artist} ${resolvedMood}` : track.artist, 1, 20),
+        resolvedMood
+          ? jiosaavnApi.getSongsByMood(resolvedMood, 1, 20)
           : jiosaavnApi.searchSongs(`${track.artist} hindi`, 1, 20),
       ]);
 
@@ -67,10 +72,16 @@ export function QueueModal({ isOpen, onClose }: QueueModalProps) {
       const moodSongs: JioSaavnTrack[] =
         moodRes.status === "fulfilled" ? (moodRes.value.songs || []) : [];
 
-      // Merge, deduplicate, filter out queue songs, limit to 15
+      // Merge, deduplicate, filter out queue songs & mismatched devotional tracks, limit to 15
       const merged = deduplicateSongs([...artistSongs, ...moodSongs]) as JioSaavnTrack[];
       const filtered = merged
-        .filter(s => !queueIds.has(s.id) && s.hasLyrics)
+        .filter((s) => {
+          if (queueIds.has(s.id) || !s.hasLyrics) return false;
+          const isCandidateDevotional = isDevotionalContent(s.title, s.artist, s.album);
+          if (!isSourceDevotional && isCandidateDevotional) return false;
+          if (isSourceDevotional && !isCandidateDevotional) return false;
+          return true;
+        })
         .slice(0, 15)
         .map(toTrack);
 
@@ -101,6 +112,24 @@ export function QueueModal({ isOpen, onClose }: QueueModalProps) {
     if (targetIndex <= currentIndex || targetIndex >= queue.length) return;
     const newQueue = [...queue];
     [newQueue[actualIndex], newQueue[targetIndex]] = [newQueue[targetIndex], newQueue[actualIndex]];
+    setQueue(newQueue);
+  };
+
+  const reorderNextUp = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex) return;
+    const actualFrom = currentIndex + 1 + fromIndex;
+    const actualTo = currentIndex + 1 + toIndex;
+    if (
+      actualFrom < 0 ||
+      actualFrom >= queue.length ||
+      actualTo < 0 ||
+      actualTo >= queue.length
+    ) {
+      return;
+    }
+    const newQueue = [...queue];
+    const [movedTrack] = newQueue.splice(actualFrom, 1);
+    newQueue.splice(actualTo, 0, movedTrack);
     setQueue(newQueue);
   };
 
@@ -180,55 +209,97 @@ export function QueueModal({ isOpen, onClose }: QueueModalProps) {
                 </div>
               ) : (
                 <div className="space-y-1">
-                  {nextUpQueue.map((track, index) => (
-                    <div
-                      key={`${track.id}-${index}`}
-                      className="group flex items-center gap-3 p-2 rounded-lg hover:bg-muted/50 transition-all border border-transparent hover:border-border/40"
-                    >
-                      <span className="text-xs text-muted-foreground/50 w-4 text-center shrink-0">{index + 1}</span>
-                      <img
-                        src={track.coverUrl}
-                        alt={track.title}
-                        className="w-10 h-10 rounded object-cover opacity-80 group-hover:opacity-100 transition-opacity shrink-0"
-                      />
-                      <div className="flex-1 min-w-0">
-                        <p className="font-medium truncate text-sm">{track.title}</p>
-                        <p className="text-xs text-muted-foreground truncate">{track.artist}</p>
-                      </div>
-                      <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
-                        <div className="flex flex-col">
+                  {nextUpQueue.map((track, index) => {
+                    const isDragging = draggedIndex === index;
+                    const isDragTarget = dragOverIndex === index && draggedIndex !== null && draggedIndex !== index;
+                    return (
+                      <div
+                        key={`${track.id}-${index}`}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggedIndex(index);
+                          e.dataTransfer.effectAllowed = "move";
+                          e.dataTransfer.setData("text/plain", String(index));
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          e.dataTransfer.dropEffect = "move";
+                          if (dragOverIndex !== index) {
+                            setDragOverIndex(index);
+                          }
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverIndex === index) {
+                            setDragOverIndex(null);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (draggedIndex !== null && draggedIndex !== index) {
+                            reorderNextUp(draggedIndex, index);
+                          }
+                          setDraggedIndex(null);
+                          setDragOverIndex(null);
+                        }}
+                        onDragEnd={() => {
+                          setDraggedIndex(null);
+                          setDragOverIndex(null);
+                        }}
+                        className={cn(
+                          "group flex items-center gap-2.5 p-2 rounded-lg hover:bg-muted/50 transition-all border border-transparent hover:border-border/40 cursor-grab active:cursor-grabbing select-none",
+                          isDragging && "opacity-40 scale-[0.98]",
+                          isDragTarget && "border-primary/70 bg-primary/10 shadow-sm"
+                        )}
+                      >
+                        <GripVertical className="w-3.5 h-3.5 text-muted-foreground/35 group-hover:text-muted-foreground transition-colors shrink-0" />
+                        <span className="text-xs text-muted-foreground/50 w-4 text-center shrink-0">{index + 1}</span>
+                        <img
+                          src={track.coverUrl}
+                          alt={track.title}
+                          draggable={false}
+                          className="w-10 h-10 rounded object-cover opacity-80 group-hover:opacity-100 transition-opacity shrink-0"
+                        />
+                        <div className="flex-1 min-w-0">
+                          <p className="font-medium truncate text-sm">{track.title}</p>
+                          <p className="text-xs text-muted-foreground truncate">{track.artist}</p>
+                        </div>
+                        <div className="flex items-center gap-1 opacity-0 group-hover:opacity-100 transition-opacity">
+                          <div className="flex flex-col">
+                            <button
+                              onClick={() => moveTrackInNextUp(index, 'up')}
+                              disabled={index === 0}
+                              className="p-0.5 rounded hover:bg-muted hover:text-primary transition-colors disabled:opacity-20"
+                              title="Move up"
+                            >
+                              <ArrowUp className="w-3 h-3" />
+                            </button>
+                            <button
+                              onClick={() => moveTrackInNextUp(index, 'down')}
+                              disabled={index === nextUpQueue.length - 1}
+                              className="p-0.5 rounded hover:bg-muted hover:text-primary transition-colors disabled:opacity-20"
+                              title="Move down"
+                            >
+                              <ArrowDown className="w-3 h-3" />
+                            </button>
+                          </div>
                           <button
-                            onClick={() => moveTrackInNextUp(index, 'up')}
-                            disabled={index === 0}
-                            className="p-0.5 rounded hover:bg-muted hover:text-primary transition-colors disabled:opacity-20"
+                            onClick={() => playTrack(track)}
+                            className="p-1.5 rounded-full hover:bg-primary/20 text-muted-foreground hover:text-primary transition-colors"
+                            title="Play now"
                           >
-                            <ArrowUp className="w-3 h-3" />
+                            <Play className="w-3.5 h-3.5 fill-current" />
                           </button>
                           <button
-                            onClick={() => moveTrackInNextUp(index, 'down')}
-                            disabled={index === nextUpQueue.length - 1}
-                            className="p-0.5 rounded hover:bg-muted hover:text-primary transition-colors disabled:opacity-20"
+                            onClick={() => removeFromQueue(track.id)}
+                            className="p-1.5 rounded-full hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
+                            title="Remove"
                           >
-                            <ArrowDown className="w-3 h-3" />
+                            <X className="w-3.5 h-3.5" />
                           </button>
                         </div>
-                        <button
-                          onClick={() => playTrack(track)}
-                          className="p-1.5 rounded-full hover:bg-primary/20 text-muted-foreground hover:text-primary transition-colors"
-                          title="Play now"
-                        >
-                          <Play className="w-3.5 h-3.5 fill-current" />
-                        </button>
-                        <button
-                          onClick={() => removeFromQueue(track.id)}
-                          className="p-1.5 rounded-full hover:bg-destructive/10 text-muted-foreground hover:text-destructive transition-colors"
-                          title="Remove"
-                        >
-                          <X className="w-3.5 h-3.5" />
-                        </button>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
             </div>

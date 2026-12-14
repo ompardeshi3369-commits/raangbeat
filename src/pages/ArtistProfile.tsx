@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { Navigate, useParams, Link } from "react-router-dom";
+import { Navigate, useParams, Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlayer, Track } from "@/contexts/PlayerContext";
 import { useMongoFavorites } from "@/hooks/useMongoFavorites";
@@ -10,6 +10,7 @@ import { AddToPlaylistModal } from "@/components/playlist/AddToPlaylistModal";
 import { AnimatedActionButton } from "@/components/ui/AnimatedActionButton";
 import { artistsApi, songsApi, followsApi, MongoArtist, MongoSong } from "@/lib/mongodb";
 import { jiosaavnApi, JioSaavnArtist, JioSaavnTrack } from "@/lib/jiosaavn";
+import { deduplicateSongs } from "@/lib/musicUtils";
 import { motion } from "framer-motion";
 import {
   Play,
@@ -22,7 +23,8 @@ import {
   MoreVertical,
   CheckCircle,
   ListPlus,
-  ChevronDown
+  ChevronDown,
+  ArrowLeft,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
@@ -216,6 +218,9 @@ const AudioReactiveWaveform = ({ isActive, seed, mood }: { isActive: boolean; se
 
 export default function ArtistProfile() {
   const { id } = useParams<{ id: string }>();
+  const location = useLocation();
+  const navigate = useNavigate();
+  const preloadedArtist = (location.state as { preloadedArtist?: Partial<JioSaavnArtist> } | null)?.preloadedArtist;
   const { user, isLoading: authLoading } = useAuth();
   const { currentTrack, isPlaying, playTrack, togglePlay, setQueue } = usePlayer();
   const { isFavorite, toggleFavorite } = useMongoFavorites();
@@ -229,53 +234,109 @@ export default function ArtistProfile() {
   const [selectedTrackTitle, setSelectedTrackTitle] = useState<string>("");
   const [isExternalArtist, setIsExternalArtist] = useState(false);
   const [songsPage, setSongsPage] = useState(1);
+  const [searchPage, setSearchPage] = useState(1);
   const [isLoadingMoreSongs, setIsLoadingMoreSongs] = useState(false);
   const [hasMoreSongs, setHasMoreSongs] = useState(true);
 
   useEffect(() => {
     if (!id || !user) return;
+    const decodedId = decodeURIComponent(id).trim();
 
     const loadArtist = async () => {
       setIsLoading(true);
-      const isExternal = id.startsWith("jiosaavn_artist_");
+      const isExternal = decodedId.startsWith("jiosaavn_artist_");
       setIsExternalArtist(isExternal);
 
       try {
         if (isExternal) {
-          // Load from JioSaavn API
-          const [artistResult, songsResult] = await Promise.all([
-            jiosaavnApi.getArtist(id),
-            jiosaavnApi.getArtistSongs(id),
+          const [artistRes, songsRes, followRes] = await Promise.allSettled([
+            jiosaavnApi.getArtist(decodedId),
+            jiosaavnApi.getArtistSongs(decodedId, 1),
+            followsApi.check(user.id, decodedId),
           ]);
 
-          setArtist(artistResult);
-          const artistTracks = (songsResult?.songs || []).map(jiosaavnToTrack);
+          let resolvedArtist: JioSaavnArtist | null =
+            artistRes.status === "fulfilled" ? artistRes.value : null;
+
+          // Fallback 1: Use preloaded artist passed via route state if JioSaavn /artists/:id failed
+          if (!resolvedArtist && preloadedArtist?.name) {
+            try {
+              const searchRes = await jiosaavnApi.searchArtists(preloadedArtist.name);
+              const matched = searchRes.artists?.[0];
+              resolvedArtist = matched
+                ? {
+                    ...matched,
+                    avatarUrl: matched.avatarUrl || preloadedArtist.avatarUrl || "",
+                    followerCount: preloadedArtist.followerCount || matched.followerCount,
+                  }
+                : null;
+            } catch {
+              // Ignore search fallback error
+            }
+            if (!resolvedArtist) {
+              resolvedArtist = {
+                id: decodedId,
+                name: preloadedArtist.name,
+                avatarUrl: preloadedArtist.avatarUrl || "",
+                followerCount: preloadedArtist.followerCount,
+                bio: "Popular artist on RAANG-BEAT.",
+                isExternal: true,
+                source: "jiosaavn",
+                topSongs: [],
+              };
+            }
+          }
+
+          let rawSongs: JioSaavnTrack[] =
+            songsRes.status === "fulfilled" ? (songsRes.value?.songs || []) : [];
+
+          // Fallback 2: Use topSongs returned by /api/artists/:id
+          if (rawSongs.length === 0 && resolvedArtist?.topSongs?.length) {
+            rawSongs = resolvedArtist.topSongs;
+          }
+
+          // Fallback 3: Search JioSaavn directly by artist name when /songs endpoint fails or is empty
+          if (rawSongs.length === 0 && resolvedArtist?.name) {
+            try {
+              const fallbackSearch = await jiosaavnApi.searchSongs(resolvedArtist.name, 1, 30);
+              const nameLower = resolvedArtist.name.toLowerCase();
+              const matching = (fallbackSearch.songs || []).filter((s) =>
+                s.artist.toLowerCase().includes(nameLower)
+              );
+              rawSongs = matching.length > 0 ? matching : (fallbackSearch.songs || []);
+              if (resolvedArtist && !resolvedArtist.avatarUrl && rawSongs[0]?.coverUrl) {
+                resolvedArtist = { ...resolvedArtist, avatarUrl: rawSongs[0].coverUrl };
+              }
+            } catch {
+              // Ignore song search fallback error
+            }
+          }
+
+          setArtist(resolvedArtist);
+          const dedupedRaw = deduplicateSongs(rawSongs) as JioSaavnTrack[];
+          const artistTracks = dedupedRaw.map(jiosaavnToTrack);
           setTracks(artistTracks);
           setSongsPage(1);
-          setHasMoreSongs(artistTracks.length >= 10);
-
-          // For external artists, we can't show "similar artists" from MongoDB
+          setSearchPage(1);
+          setHasMoreSongs(artistTracks.length > 0);
           setAllArtists([]);
-
-          // Check if following from MongoDB
-          const { isFollowing: followStatus } = await followsApi.check(user.id, id);
-          setIsFollowing(followStatus);
+          setIsFollowing(followRes.status === "fulfilled" ? !!followRes.value?.isFollowing : false);
         } else {
           // Load from MongoDB
-          const { artist: artistData } = await artistsApi.getById(id);
+          const { artist: artistData } = await artistsApi.getById(decodedId);
           setArtist(artistData);
 
           const { artists: allArtistsData } = await artistsApi.getAll();
-          setAllArtists((allArtistsData || []).filter(a => a._id !== id));
+          setAllArtists((allArtistsData || []).filter(a => a._id !== decodedId));
 
           if (artistData) {
-            const { songs: songsData } = await songsApi.getByArtist(id);
+            const { songs: songsData } = await songsApi.getByArtist(decodedId);
             const artistTracks = (songsData || []).map((song) =>
               mongoSongToTrack(song, artistData.name)
             );
             setTracks(artistTracks);
 
-            const { isFollowing: followStatus } = await followsApi.check(user.id, id);
+            const { isFollowing: followStatus } = await followsApi.check(user.id, decodedId).catch(() => ({ isFollowing: false }));
             setIsFollowing(followStatus);
           }
         }
@@ -287,7 +348,7 @@ export default function ArtistProfile() {
     };
 
     loadArtist();
-  }, [id, user]);
+  }, [id, user, preloadedArtist]);
 
   const toggleFollow = async () => {
     if (!user || !id) return;
@@ -325,16 +386,47 @@ export default function ArtistProfile() {
     setIsLoadingMoreSongs(true);
     try {
       const nextPage = songsPage + 1;
-      const result = await jiosaavnApi.getArtistSongs(id, nextPage);
-      const newTracks = (result?.songs || []).map(jiosaavnToTrack);
-      if (newTracks.length > 0) {
-        setTracks(prev => {
-          const existingIds = new Set(prev.map(t => t.id));
-          const unique = newTracks.filter(t => !existingIds.has(t.id));
-          return [...prev, ...unique];
-        });
+      const existingIds = new Set(tracks.map((t) => t.id));
+      let collected: JioSaavnTrack[] = [];
+
+      // 1. Try JioSaavn artist songs pagination endpoint first
+      try {
+        const result = await jiosaavnApi.getArtistSongs(id, nextPage);
+        collected = (result?.songs || []).filter((s) => !existingIds.has(s.id));
+      } catch {
+        // Ignore and fall through to search fallback below
+      }
+
+      // 2. If artist pagination returned few/zero new songs, also query song search for this artist
+      const artistDisplayName = (artist as JioSaavnArtist)?.name;
+      let nextSearchPage = searchPage;
+      if (collected.length < 5 && artistDisplayName) {
+        try {
+          const searchRes = await jiosaavnApi.searchSongs(artistDisplayName, nextSearchPage, 25);
+          nextSearchPage += 1;
+          const nameLower = artistDisplayName.toLowerCase();
+          const candidates = (searchRes?.songs || []).filter(
+            (s) => !existingIds.has(s.id) && !collected.some((c) => c.id === s.id)
+          );
+          const matched = candidates.filter((s) => s.artist.toLowerCase().includes(nameLower));
+          collected = [...collected, ...(matched.length > 0 ? matched : candidates)];
+        } catch {
+          // Ignore search error
+        }
+      }
+
+      const converted = collected.map(jiosaavnToTrack);
+      const merged = deduplicateSongs([...tracks, ...converted]);
+      const brandNew = merged.filter((t) => !existingIds.has(t.id));
+
+      if (brandNew.length > 0) {
+        setTracks((prev) => [...prev, ...brandNew]);
         setSongsPage(nextPage);
-        setHasMoreSongs(newTracks.length >= 10);
+        setSearchPage(nextSearchPage);
+        setHasMoreSongs(true);
+      } else if (artistDisplayName && nextSearchPage === searchPage) {
+        // Try advancing search page once before declaring exhausted
+        setSearchPage(nextSearchPage + 1);
       } else {
         setHasMoreSongs(false);
       }
@@ -342,6 +434,14 @@ export default function ArtistProfile() {
       console.error("Error loading more songs:", error);
     } finally {
       setIsLoadingMoreSongs(false);
+    }
+  };
+
+  const handleGoBack = () => {
+    if (window.history.length > 1) {
+      navigate(-1);
+    } else {
+      navigate("/artists");
     }
   };
 
@@ -368,7 +468,22 @@ export default function ArtistProfile() {
   }
 
   if (!user) return <Navigate to="/login" replace />;
-  if (!artist) return <Navigate to="/artists" replace />;
+  if (!artist) {
+    return (
+      <MainLayout>
+        <div className="min-h-screen flex flex-col items-center justify-center bg-background text-center p-6 gap-4">
+          <h2 className="text-2xl font-orbitron font-bold">Artist details unavailable</h2>
+          <p className="text-sm text-muted-foreground max-w-md">
+            We could not load this artist profile right now. Try going back or selecting another artist.
+          </p>
+          <div className="flex gap-3">
+            <Button variant="outline" onClick={() => navigate(-1)}>Go Back</Button>
+            <Button onClick={() => navigate("/artists")}>Browse Artists</Button>
+          </div>
+        </div>
+      </MainLayout>
+    );
+  }
 
   const similarArtists = isExternalArtist ? [] : allArtists.slice(0, 3);
   const artistName = isExternalArtist ? (artist as JioSaavnArtist).name : (artist as MongoArtist).name;
@@ -415,6 +530,15 @@ export default function ArtistProfile() {
 
         {/* Hero Banner with Full Cover Image */}
         <div className="relative h-[400px] md:h-[480px] overflow-hidden">
+          <Button
+            variant="ghost"
+            size="sm"
+            onClick={handleGoBack}
+            className="absolute top-6 left-4 md:left-10 z-20 rounded-full gap-2 px-4 py-2 bg-black/45 hover:bg-black/65 text-white backdrop-blur-xl border border-white/15 transition-all hover:scale-105"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            Back
+          </Button>
           {/* Cover Image */}
           <motion.img
             initial={{ scale: 1.1, opacity: 0 }}

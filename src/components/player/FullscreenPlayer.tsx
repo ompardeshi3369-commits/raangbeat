@@ -12,7 +12,7 @@ import {
   Volume2, VolumeX, Shuffle, Repeat, Repeat1,
   Heart, Music2, Youtube, ChevronDown,
   ListMusic, Disc3, AlignLeft, Sparkles, ChevronUp,
-  Maximize2, Minimize2,
+  Maximize2, Minimize2, GripVertical,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -310,9 +310,9 @@ function SiriSpatialWave({
 // ─── Main Fullscreen Player Component ───────────────────────────────────────
 export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
   const {
-    currentTrack, queue, isPlaying, progress, duration, volume,
+    currentTrack, queue, setQueue, isPlaying, progress, duration, volume,
     isShuffled, repeatMode, playTrack, togglePlay, nextTrack, previousTrack,
-    seekTo, setVolume, toggleShuffle, toggleRepeat, analyser,
+    seekTo, setVolume, toggleShuffle, toggleRepeat, analyser, isCrossfading,
   } = usePlayer();
 
   const { user } = useAuth();
@@ -325,6 +325,8 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
   const [showYouTube, setShowYouTube] = useState(false);
   const [visualMode, setVisualMode] = useState<VisualMode>("lyrics");
   const [showQueue, setShowQueue] = useState(false);
+  const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
+  const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
   const [isBrowserFullscreen, setIsBrowserFullscreen] = useState(false);
   const [trackFlipKey, setTrackFlipKey] = useState(0);
   const prevTrackIdRef = useRef<string | null>(null);
@@ -397,6 +399,34 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
     const before = queue.slice(0, idx);
     return [...after, ...before].slice(0, 6);
   }, [queue, currentTrack]);
+
+  const reorderUpcomingTracks = (fromIndex: number, toIndex: number) => {
+    if (fromIndex === toIndex || !currentTrack) return;
+    const idx = queue.findIndex((t) => t.id === currentTrack.id);
+    if (idx === -1) {
+      const nextQueue = [...queue];
+      if (fromIndex >= nextQueue.length || toIndex >= nextQueue.length) return;
+      const [moved] = nextQueue.splice(fromIndex, 1);
+      nextQueue.splice(toIndex, 0, moved);
+      setQueue(nextQueue);
+      return;
+    }
+
+    const afterCount = queue.length - (idx + 1);
+    if (fromIndex < afterCount && toIndex < afterCount) {
+      const nextQueue = [...queue];
+      const [moved] = nextQueue.splice(idx + 1 + fromIndex, 1);
+      nextQueue.splice(idx + 1 + toIndex, 0, moved);
+      setQueue(nextQueue);
+      return;
+    }
+
+    const rotated = [queue[idx], ...queue.slice(idx + 1), ...queue.slice(0, idx)];
+    if (fromIndex + 1 >= rotated.length || toIndex + 1 >= rotated.length) return;
+    const [moved] = rotated.splice(fromIndex + 1, 1);
+    rotated.splice(toIndex + 1, 0, moved);
+    setQueue(rotated);
+  };
 
   const moodVideoSrc = useMemo(() => {
     const m = currentTrack?.mood?.toLowerCase();
@@ -1160,6 +1190,12 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
                 <span className="text-white/25"> • {currentTrack.mood}</span>
               ) : null}
             </p>
+            {isCrossfading && (
+              <span className="inline-flex items-center gap-1.5 mt-2 px-2.5 py-0.5 rounded-full bg-white/10 border border-white/20 text-[9px] font-bold tracking-[0.22em] uppercase text-white/90 animate-pulse">
+                <Sparkles className="w-2.5 h-2.5" />
+                Automix
+              </span>
+            )}
           </div>
 
           {/* Focus Mode Animated Lyrics Stage */}
@@ -1322,29 +1358,65 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
                 <span className="text-[10px] text-white/30 font-mono">{upcomingTracks.length} tracks</span>
               </div>
               <div className="space-y-1 max-h-60 overflow-y-auto fs-scroll-hide">
-                {upcomingTracks.map((track) => (
-                  <button
-                    key={track.id}
-                    onClick={() => {
-                      playTrack(track);
-                      setShowQueue(false);
-                    }}
-                    className="w-full flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-white/10 transition-colors text-left group"
-                  >
-                    <img
-                      src={track.coverUrl}
-                      alt=""
-                      className="w-9 h-9 rounded-lg object-cover flex-shrink-0 border border-white/10"
-                    />
-                    <div className="min-w-0 flex-1">
-                      <p className="text-xs font-semibold text-white/85 truncate group-hover:text-white">
-                        {track.title}
-                      </p>
-                      <p className="text-[10px] text-white/40 truncate">{track.artist}</p>
+                {upcomingTracks.map((track, index) => {
+                  const isDragging = dragQueueIdx === index;
+                  const isDragTarget = dragOverQueueIdx === index && dragQueueIdx !== null && dragQueueIdx !== index;
+                  return (
+                    <div
+                      key={`${track.id}-${index}`}
+                      draggable
+                      onDragStart={(e) => {
+                        setDragQueueIdx(index);
+                        e.dataTransfer.effectAllowed = "move";
+                        e.dataTransfer.setData("text/plain", String(index));
+                      }}
+                      onDragOver={(e) => {
+                        e.preventDefault();
+                        e.dataTransfer.dropEffect = "move";
+                        if (dragOverQueueIdx !== index) setDragOverQueueIdx(index);
+                      }}
+                      onDragLeave={() => {
+                        if (dragOverQueueIdx === index) setDragOverQueueIdx(null);
+                      }}
+                      onDrop={(e) => {
+                        e.preventDefault();
+                        if (dragQueueIdx !== null && dragQueueIdx !== index) {
+                          reorderUpcomingTracks(dragQueueIdx, index);
+                        }
+                        setDragQueueIdx(null);
+                        setDragOverQueueIdx(null);
+                      }}
+                      onDragEnd={() => {
+                        setDragQueueIdx(null);
+                        setDragOverQueueIdx(null);
+                      }}
+                      onClick={() => {
+                        playTrack(track);
+                        setShowQueue(false);
+                      }}
+                      className={cn(
+                        "w-full flex items-center gap-2 p-1.5 rounded-xl hover:bg-white/10 transition-all text-left group cursor-grab active:cursor-grabbing select-none border border-transparent",
+                        isDragging && "opacity-40 scale-[0.98]",
+                        isDragTarget && "border-white/40 bg-white/15"
+                      )}
+                    >
+                      <GripVertical className="w-3.5 h-3.5 text-white/25 group-hover:text-white/60 transition-colors flex-shrink-0" />
+                      <img
+                        src={track.coverUrl}
+                        alt=""
+                        draggable={false}
+                        className="w-9 h-9 rounded-lg object-cover flex-shrink-0 border border-white/10"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-xs font-semibold text-white/85 truncate group-hover:text-white">
+                          {track.title}
+                        </p>
+                        <p className="text-[10px] text-white/40 truncate">{track.artist}</p>
+                      </div>
+                      <Play className="w-3.5 h-3.5 text-white/0 group-hover:text-white/80 transition-colors flex-shrink-0 mr-1" />
                     </div>
-                    <Play className="w-3.5 h-3.5 text-white/0 group-hover:text-white/80 transition-colors flex-shrink-0 mr-1" />
-                  </button>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}

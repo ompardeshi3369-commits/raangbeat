@@ -1,12 +1,11 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useMemo, useRef } from "react";
 import { usePlayer, Track } from "@/contexts/PlayerContext";
 import { jiosaavnApi, JioSaavnTrack } from "@/lib/jiosaavn";
-import { deduplicateSongs, shuffleArray } from "@/lib/musicUtils";
+import { deduplicateSongs, shuffleArray, isDevotionalContent } from "@/lib/musicUtils";
 import { BassReactiveBackground } from "@/components/effects/BassReactiveBackground";
 
 import { TrendingSection } from "@/components/home/TrendingSection";
 import { GlassCard } from "@/components/ui/GlassCard";
-import { NeonButton } from "@/components/ui/NeonButton";
 import { AnimatedActionButton } from "@/components/ui/AnimatedActionButton";
 import { AudioVisualizer } from "@/components/effects/AudioVisualizer";
 import { AIRecommendations } from "@/components/ai/AIRecommendations";
@@ -22,7 +21,7 @@ import { cn } from "@/lib/utils";
 const ROMANTIC_KEYWORDS = ["love", "ishq", "pyar", "dil", "mohabbat", "sanam", "jaan", "tumse", "tere", "teri", "sajna", "sajan", "humsafar", "mehboob", "aashiq", "valentine", "romance", "romantic", "pyaar", "dhadkan", "zindagi", "pehli nazar", "deewaniyat", "sitaare"];
 const PARTY_KEYWORDS = ["party", "dance", "dj", "beat", "club", "naach", "nachle", "garba", "balle", "bhangra", "moves", "groove", "baby", "swag", "remix", "mashup", "gaana", "dhol", "peene", "thumka"];
 const CHILL_KEYWORDS = ["chill", "relax", "soft", "calm", "peace", "soothing", "sufi", "acoustic", "unplugged", "lofi", "meditation", "instrumental", "breeze", "arz kiya hai"];
-const DEVOTIONAL_KEYWORDS = ["bhajan", "aarti", "prayer", "devotional", "bhakti", "chalisa", "rama", "shiva", "ganesha", "namo", "shlok", "stotra", "mahadev", "bappa", "darshan", "shri", "namah", "vithal", "radha", "shyam", "hare", "krishna"];
+const DEVOTIONAL_KEYWORDS = ["bhajan", "aarti", "prayer", "devotional", "bhakti", "chalisa", "rama", "shiva", "ganesha", "namo", "shlok", "stotra", "mahadev", "bappa", "darshan", "shri", "namah", "vithal", "radha", "shyam", "hare", "krishna", "parvati", "kailash", "bhole", "bajrang", "shankar"];
 const WORKOUT_KEYWORDS = ["workout", "gym", "pump", "energy", "power", "strong", "run", "fire", "ziddi", "beast", "motivation", "dhurandhar"];
 
 function detectMood(title: string, artist: string): string {
@@ -57,6 +56,30 @@ function detectMood(title: string, artist: string): string {
   return "romantic"; // Default for Bollywood
 }
 
+function parseHeroLyrics(raw: string): Array<{ time: number; text: string }> {
+  const lines = raw.split(/\r?\n/);
+  const parsed: Array<{ time: number; text: string }> = [];
+  const timeRegex = /\[(\d{1,2}):(\d{2})(?:[.:](\d{1,3}))?\]/g;
+
+  for (const line of lines) {
+    const matches = [...line.matchAll(timeRegex)];
+    const text = line.replace(/\[[^\]]*\]/g, "").trim();
+    if (!text) continue;
+    if (matches.length > 0) {
+      for (const m of matches) {
+        const mins = parseInt(m[1], 10);
+        const secs = parseInt(m[2], 10);
+        const msStr = (m[3] || "0").padEnd(3, "0").slice(0, 3);
+        const time = mins * 60 + secs + parseInt(msStr, 10) / 1000;
+        parsed.push({ time, text });
+      }
+    } else {
+      parsed.push({ time: -1, text });
+    }
+  }
+  return parsed.sort((a, b) => a.time - b.time);
+}
+
 // Convert JioSaavn track to internal Track format
 const jiosaavnToTrack = (song: JioSaavnTrack, mood?: string): Track => ({
   id: song.id,
@@ -67,6 +90,9 @@ const jiosaavnToTrack = (song: JioSaavnTrack, mood?: string): Track => ({
   audioUrl: song.audioUrl,
   duration: song.duration,
   mood,
+  tags: song.tags,
+  year: song.year,
+  language: song.language,
 });
 
 const moodEmojis: Record<string, string> = {
@@ -103,7 +129,7 @@ let cachedHasMore = true;
 
 export default function Home() {
   const { user, isLoading: authLoading } = useAuth();
-  const { currentTrack, isPlaying, playTrack, togglePlay, setQueue } = usePlayer();
+  const { currentTrack, queue, progress, isPlaying, playTrack, togglePlay, setQueue } = usePlayer();
   const { toggleFavorite, isFavorite } = useMongoFavorites();
   const [searchParams] = useSearchParams();
   const showAI = searchParams.get('ai') === 'true';
@@ -115,14 +141,163 @@ export default function Home() {
   const [isLoadingMore, setIsLoadingMore] = useState(false);
   const [hasMore, setHasMore] = useState(cachedHasMore);
   const [playlistTrack, setPlaylistTrack] = useState<Track | null>(null); // shared modal
+  const [heroLyricsRaw, setHeroLyricsRaw] = useState<string | null>(null);
+  const [heroActiveIdx, setHeroActiveIdx] = useState(0);
+  const heroLyricLineRef = useRef<HTMLDivElement>(null);
+  const heroLastProgressRef = useRef(0);
+  const heroLastUpdateRef = useRef(performance.now());
+  const heroSmoothedNowRef = useRef(0);
+  const heroLastLineRef = useRef(-1);
   const TRACKS_PER_PAGE = 20;
+
+  // Derived featured track (kept above early returns so hooks stay unconditional)
+  const featuredTrack = currentTrack || apiTracks[0];
+  const currentMood = currentTrack?.mood || null;
+  const isHeroTrackPlaying = currentTrack?.id === featuredTrack?.id && isPlaying;
+
+  useEffect(() => {
+    heroLastProgressRef.current = progress;
+    heroLastUpdateRef.current = performance.now();
+    heroSmoothedNowRef.current = progress;
+  }, [progress]);
+
+  useEffect(() => {
+    let cancelled = false;
+    setHeroActiveIdx(0);
+    heroLastLineRef.current = -1;
+    if (!featuredTrack?.id) {
+      setHeroLyricsRaw(null);
+      return;
+    }
+    if (featuredTrack.id.startsWith("jiosaavn_")) {
+      const actualId = featuredTrack.id.replace("jiosaavn_", "");
+      jiosaavnApi
+        .getLyrics(actualId, featuredTrack.title, featuredTrack.artist)
+        .then((res) => {
+          if (!cancelled) setHeroLyricsRaw(res?.lyrics || null);
+        })
+        .catch(() => {
+          if (!cancelled) setHeroLyricsRaw(null);
+        });
+    } else {
+      setHeroLyricsRaw(null);
+    }
+    return () => {
+      cancelled = true;
+    };
+  }, [featuredTrack?.id, featuredTrack?.title, featuredTrack?.artist]);
+
+  const parsedHeroLyrics = useMemo(
+    () => (heroLyricsRaw ? parseHeroLyrics(heroLyricsRaw) : []),
+    [heroLyricsRaw]
+  );
+
+  const isHeroSyncedLyrics = useMemo(
+    () => parsedHeroLyrics.some((l) => l.time !== -1),
+    [parsedHeroLyrics]
+  );
+
+  // 60fps Word-by-Word Apple Karaoke Sweep matching FullscreenPlayer
+  useEffect(() => {
+    const paintWords = (idx: number, now: number, withGlow: boolean) => {
+      const lineEl = heroLyricLineRef.current;
+      if (!lineEl || idx < 0 || !parsedHeroLyrics[idx]) return;
+      const wordEls = lineEl.querySelectorAll<HTMLElement>(".hero-lyric-word");
+      if (wordEls.length === 0) return;
+
+      const lineStart = parsedHeroLyrics[idx].time;
+      if (lineStart === -1) return;
+      const nextLine = parsedHeroLyrics[idx + 1];
+      const rawGap = nextLine ? nextLine.time - lineStart : 8;
+
+      const words = Array.from(wordEls).map((el) => el.textContent || "");
+      const totalChars = words.reduce((sum, w) => sum + w.length, 0);
+      const lineDur = Math.min(rawGap * 0.92, words.length * 1.0);
+
+      let cursor = lineStart;
+      wordEls.forEach((el, wi) => {
+        const wDur = ((words[wi].length + 1) / (totalChars + words.length)) * lineDur;
+        const wStart = cursor;
+        const wEnd = wStart + wDur;
+        cursor = wEnd;
+
+        if (now >= wEnd) {
+          el.style.backgroundImage = "none";
+          el.style.backgroundColor = "rgba(255, 255, 255, 0.98)";
+          el.style.filter = "none";
+        } else if (now < wStart) {
+          el.style.backgroundImage = "none";
+          el.style.backgroundColor = "rgba(255, 255, 255, 0.28)";
+          el.style.filter = "none";
+        } else {
+          const fillPct = Math.max(0, Math.min(100, ((now - wStart) / wDur) * 100));
+          const feather = 80;
+          const gradientStart = (fillPct / 100) * (100 + feather) - feather;
+          el.style.backgroundImage = `linear-gradient(to right, rgba(255,255,255,0.98) ${gradientStart}%, rgba(255,255,255,0.28) ${gradientStart + feather}%)`;
+          el.style.backgroundColor = "transparent";
+          el.style.filter = withGlow ? "drop-shadow(0 0 12px rgba(255,255,255,0.38))" : "none";
+        }
+      });
+    };
+
+    if (!isHeroTrackPlaying || !isHeroSyncedLyrics || parsedHeroLyrics.length === 0) {
+      paintWords(heroActiveIdx, heroLastProgressRef.current, false);
+      return;
+    }
+
+    let rafId = 0;
+    const loop = () => {
+      rafId = requestAnimationFrame(loop);
+      const elapsed = (performance.now() - heroLastUpdateRef.current) / 1000;
+      let now = heroLastProgressRef.current + elapsed;
+      if (Math.abs(now - heroSmoothedNowRef.current) < 1.5) {
+        now = Math.max(now, heroSmoothedNowRef.current);
+      }
+      heroSmoothedNowRef.current = now;
+
+      let activeIdx = 0;
+      for (let i = 0; i < parsedHeroLyrics.length; i++) {
+        if (now >= parsedHeroLyrics[i].time) activeIdx = i;
+        else break;
+      }
+
+      if (activeIdx !== heroLastLineRef.current) {
+        heroLastLineRef.current = activeIdx;
+        setHeroActiveIdx(activeIdx);
+      }
+      paintWords(activeIdx, now, true);
+    };
+
+    rafId = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(rafId);
+  }, [isHeroTrackPlaying, isHeroSyncedLyrics, parsedHeroLyrics, heroActiveIdx]);
+
+  const heroLyricSpotlight = useMemo(() => {
+    if (parsedHeroLyrics.length === 0) return null;
+    const idx = isHeroSyncedLyrics && currentTrack?.id === featuredTrack?.id ? heroActiveIdx : 0;
+    return {
+      index: idx,
+      current: parsedHeroLyrics[idx]?.text || "",
+      next: parsedHeroLyrics[idx + 1]?.text || "",
+      isSynced: isHeroSyncedLyrics && currentTrack?.id === featuredTrack?.id,
+    };
+  }, [parsedHeroLyrics, isHeroSyncedLyrics, currentTrack?.id, featuredTrack?.id, heroActiveIdx]);
 
   // Load songs from JioSaavn API
   useEffect(() => {
     const loadApiSongs = async () => {
-      // CACHE FIX: If we already have tracks in memory, load them instantly and skip the API fetch!
+      // CACHE FIX: If we already have tracks in memory, load them instantly without overwriting user's active queue
       if (cachedHomeTracks && cachedHomeTracks.length > 0) {
-        setQueue(cachedHomeTracks);
+        const cachedNonDevotional = cachedHomeTracks.filter(
+          (t) => t.mood !== "devotional" && !isDevotionalContent(t.title, t.artist)
+        );
+        setQueue((prev) =>
+          prev.length > 0
+            ? prev
+            : cachedNonDevotional.length > 0
+              ? cachedNonDevotional
+              : cachedHomeTracks!
+        );
         return;
       }
 
@@ -173,7 +348,12 @@ export default function Home() {
         );
 
         setApiTracks(tracks);
-        setQueue(tracks);
+        // Only seed the initial queue if empty — never overwrite an active album/mix/custom queue
+        const nonDevotional = tracks.filter(
+          (t) => t.mood !== "devotional" && !isDevotionalContent(t.title, t.artist)
+        );
+        const initialQueue = nonDevotional.length > 0 ? nonDevotional : tracks;
+        setQueue((prev) => (prev.length > 0 ? prev : initialQueue));
         
         // Save to cache so next visit is instant!
         cachedHomeTracks = tracks;
@@ -248,9 +428,25 @@ export default function Home() {
 
   if (!user) return <Navigate to="/login" replace />;
 
-  // Show currently playing track in hero, fallback to first track in queue
-  const featuredTrack = currentTrack || apiTracks[0];
-  const currentMood = currentTrack?.mood || null;
+  const sonicStackTracks = (() => {
+    if (!featuredTrack) return [];
+    const idx = queue.findIndex((t) => t.id === featuredTrack.id);
+    const pool =
+      queue.length > 1
+        ? idx === -1
+          ? queue
+          : [...queue.slice(idx + 1), ...queue.slice(0, idx)]
+        : apiTracks.filter((t) => t.id !== featuredTrack.id);
+    return pool.slice(0, 3);
+  })();
+
+  const greetingLabel = (() => {
+    const h = new Date().getHours();
+    if (h >= 5 && h < 12) return "Good Morning";
+    if (h >= 12 && h < 17) return "Good Afternoon";
+    if (h >= 17 && h < 21) return "Good Evening";
+    return "Late Night Session";
+  })();
 
   return (
     <MainLayout>
@@ -273,88 +469,226 @@ export default function Home() {
             </div>
           )}
 
-          {/* Hero Featured Track */}
+          {/* Full-Width Apple Liquid-Glass Hero */}
           {isLoading ? (
             <div className="flex items-center justify-center h-64">
               <Loader2 className="w-12 h-12 text-primary animate-spin" />
             </div>
           ) : featuredTrack ? (
-            <section className="mb-12 animate-fade-in">
-              <GlassCard className="p-8 relative overflow-hidden" glow>
-                <div className="absolute inset-0 opacity-20">
-                  <img src={featuredTrack.coverUrl} alt="" className="w-full h-full object-cover blur-3xl" />
+            <section className="mb-10 animate-fade-in space-y-4">
+              <div>
+                <p className="text-xs font-semibold uppercase tracking-[0.2em] text-muted-foreground">
+                  {greetingLabel}
+                </p>
+                <h1 className="text-2xl md:text-3xl font-bold tracking-tight text-foreground mt-0.5">
+                  Listen Now
+                </h1>
+              </div>
+
+              <div className="relative rounded-3xl overflow-hidden border border-white/12 bg-[#0d0f1b]/75 backdrop-blur-2xl p-6 md:p-8 shadow-[0_24px_60px_rgba(0,0,0,0.45),inset_0_1px_0_rgba(255,255,255,0.14)] flex flex-col md:flex-row items-center gap-7">
+                {/* Ambient album cover tint */}
+                <div className="absolute inset-0 pointer-events-none overflow-hidden">
+                  <img src={featuredTrack.coverUrl} alt="" className="w-full h-full object-cover blur-3xl opacity-25 scale-150 saturate-150" />
+                  <div className="absolute inset-0 bg-gradient-to-br from-[#0b0d18]/75 via-[#0f1122]/60 to-[#090b14]/85" />
                 </div>
-                <div className="relative flex flex-col md:flex-row items-center gap-8">
-                  <div className="relative group">
-                    <img
-                      src={featuredTrack.coverUrl}
-                      alt={featuredTrack.title}
-                      className="w-48 h-48 md:w-64 md:h-64 rounded-2xl object-cover shadow-2xl transition-transform group-hover:scale-105"
-                    />
-                    {/* Rotating ring animation when playing */}
-                    {currentTrack?.id === featuredTrack.id && isPlaying && (
-                      <div className="absolute -inset-4 border-2 border-primary/30 rounded-3xl animate-spin-slow pointer-events-none" style={{ animationDuration: '8s' }} />
+
+                {/* Artwork with subtle Apple Liquid-Glass vinyl peek when playing */}
+                <div className="relative group flex-shrink-0">
+                  <div
+                    className={cn(
+                      "hidden sm:block absolute top-3 bottom-3 -right-5 w-40 md:w-48 rounded-full border border-white/15 bg-gradient-to-br from-neutral-900 via-neutral-800 to-black shadow-2xl transition-all duration-700 pointer-events-none",
+                      currentTrack?.id === featuredTrack.id && isPlaying
+                        ? "opacity-90 translate-x-2 animate-spin"
+                        : "opacity-0 translate-x-0"
                     )}
-                    <button
-                      onClick={() => currentTrack?.id === featuredTrack.id ? togglePlay() : playTrack(featuredTrack)}
-                      className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl"
-                    >
-                      <div className="w-16 h-16 rounded-full bg-primary flex items-center justify-center shadow-[0_0_30px_hsl(190_100%_50%/0.5)] hover:scale-110 transition-transform">
-                        {currentTrack?.id === featuredTrack.id && isPlaying ? (
-                          <Pause className="w-8 h-8 text-primary-foreground" />
-                        ) : (
-                          <Play className="w-8 h-8 text-primary-foreground ml-1" />
-                        )}
-                      </div>
-                    </button>
+                    style={{ animationDuration: "10s" }}
+                  >
+                    <div className="absolute inset-4 rounded-full border border-white/10" />
+                    <div className="absolute inset-10 rounded-full border border-white/10" />
+                    <div className="absolute inset-[42%] rounded-full bg-white/15 border border-white/25" />
                   </div>
-                  <div className="text-center md:text-left flex-1">
-                    <p className="text-primary text-sm font-medium mb-2 flex items-center gap-2 justify-center md:justify-start">
-                      <span className="animate-pulse">🎵</span> FEATURED
-                    </p>
-                    <h2 className="text-3xl md:text-5xl font-orbitron font-bold mb-2">{featuredTrack.title}</h2>
-                    <Link to={`/artist/${featuredTrack.artistId}`} className="text-xl text-muted-foreground hover:text-primary transition-colors">
+                  <img
+                    src={featuredTrack.coverUrl}
+                    alt={featuredTrack.title}
+                    className="relative z-10 w-44 h-44 md:w-56 md:h-56 rounded-2xl object-cover shadow-2xl border border-white/15 transition-transform duration-500 group-hover:scale-[1.03]"
+                  />
+                  <button
+                    onClick={() => currentTrack?.id === featuredTrack.id ? togglePlay() : playTrack(featuredTrack)}
+                    className="absolute inset-0 z-20 flex items-center justify-center bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity rounded-2xl"
+                  >
+                    <div className="w-16 h-16 rounded-full bg-white text-[#090b14] flex items-center justify-center shadow-xl hover:scale-105 transition-transform">
+                      {currentTrack?.id === featuredTrack.id && isPlaying ? (
+                        <Pause className="w-7 h-7 fill-current" />
+                      ) : (
+                        <Play className="w-7 h-7 fill-current ml-0.5" />
+                      )}
+                    </div>
+                  </button>
+                </div>
+
+                {/* Info & Apple Pills */}
+                <div className="relative text-center md:text-left flex-1 min-w-0 sm:pl-3">
+                  <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/12 text-[11px] font-semibold uppercase tracking-wider text-white/80 mb-3">
+                    <span className={cn("w-1.5 h-1.5 rounded-full", currentTrack?.id === featuredTrack.id && isPlaying ? "bg-emerald-400 animate-pulse" : "bg-white/60")} />
+                    {currentTrack?.id === featuredTrack.id ? "Now Playing" : "Featured Pick"}
+                  </div>
+
+                  <h2 className="text-3xl md:text-5xl font-bold tracking-tight text-white line-clamp-2">
+                    {featuredTrack.title}
+                  </h2>
+                  {featuredTrack.artistId ? (
+                    <Link
+                      to={`/artist/${featuredTrack.artistId}`}
+                      state={{ preloadedArtist: { id: featuredTrack.artistId, name: featuredTrack.artist } }}
+                      className="text-lg md:text-xl text-white/65 hover:text-white transition-colors block truncate mt-1.5"
+                    >
                       {featuredTrack.artist}
                     </Link>
-                    {featuredTrack.mood && (
-                      <div className={cn(
-                        "inline-flex items-center gap-1 px-3 py-1 rounded-full text-sm mt-3 ml-0 md:ml-3",
-                        `bg-gradient-to-r ${moodColors[featuredTrack.mood] || "from-primary/20 to-accent/10"}`
-                      )}>
-                        {moodEmojis[featuredTrack.mood]} {featuredTrack.mood}
-                      </div>
-                    )}
-                    <div className="flex items-center gap-4 justify-center md:justify-start mt-4">
-                      <NeonButton
-                        onClick={() => currentTrack?.id === featuredTrack.id ? togglePlay() : playTrack(featuredTrack)}
-                        className="group"
-                      >
-                        {currentTrack?.id === featuredTrack.id && isPlaying ? (
-                          <>
-                            <Pause className="w-5 h-5 mr-2 group-hover:scale-110 transition-transform" /> Pause Now
-                          </>
-                        ) : (
-                          <>
-                            <Play className="w-5 h-5 mr-2 group-hover:scale-110 transition-transform" /> Play Now
-                          </>
-                        )}
-                      </NeonButton>
-                      <NeonButton
-                        variant="outline"
-                        onClick={() => toggleFavorite(featuredTrack.id, featuredTrack)}
-                        className={isFavorite(featuredTrack.id) ? "text-red-500 border-red-500/50" : ""}
-                      >
-                        <Heart className={`w-5 h-5 transition-transform hover:scale-125 ${isFavorite(featuredTrack.id) ? "fill-current" : ""}`} />
-                      </NeonButton>
-                    </div>
+                  ) : (
+                    <p className="text-lg md:text-xl text-white/65 truncate mt-1.5">{featuredTrack.artist}</p>
+                  )}
+
+                  <div className="flex flex-wrap items-center justify-center md:justify-start gap-3 mt-5">
+                    <button
+                      onClick={() => currentTrack?.id === featuredTrack.id ? togglePlay() : playTrack(featuredTrack)}
+                      className="inline-flex items-center gap-2 px-7 py-3 rounded-full bg-white text-[#090b14] font-semibold text-sm shadow-[0_6px_24px_rgba(255,255,255,0.22)] hover:scale-105 active:scale-95 transition-all"
+                    >
+                      {currentTrack?.id === featuredTrack.id && isPlaying ? (
+                        <>
+                          <Pause className="w-4 h-4 fill-current" /> Pause
+                        </>
+                      ) : (
+                        <>
+                          <Play className="w-4 h-4 fill-current" /> Play Now
+                        </>
+                      )}
+                    </button>
+
+                    <button
+                      onClick={() => toggleFavorite(featuredTrack.id, featuredTrack)}
+                      className={cn(
+                        "p-3 rounded-full border transition-all hover:scale-105",
+                        isFavorite(featuredTrack.id)
+                          ? "bg-rose-500/20 border-rose-400/40 text-rose-400"
+                          : "bg-white/[0.07] border-white/12 text-white/75 hover:text-white hover:bg-white/12"
+                      )}
+                      title={isFavorite(featuredTrack.id) ? "Remove from Favorites" : "Add to Favorites"}
+                    >
+                      <Heart className={cn("w-4 h-4", isFavorite(featuredTrack.id) && "fill-current")} />
+                    </button>
                   </div>
-                  {currentTrack?.id === featuredTrack.id && (
-                    <div className="absolute bottom-4 right-4 w-32 h-16">
-                      <AudioVisualizer isPlaying={isPlaying} barCount={12} />
+                </div>
+
+                {/* Right Side: 3D Fanned Cover Art Deck + Live 2-Line Lyric Spotlight */}
+                <div className="relative hidden lg:flex flex-col items-end justify-center gap-5 w-[330px] flex-shrink-0 pr-2">
+                  {/* Option 2: 3D Fanned Cover Art Deck ("Sonic Stack") */}
+                  {sonicStackTracks.length > 0 && (
+                    <div className="flex flex-col items-end">
+                      <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-white/40 mb-3">
+                        Up Next Stack
+                      </span>
+                      <div className="group/deck relative flex items-center justify-center h-28 w-56">
+                        {sonicStackTracks.map((stackTrack, sIdx) => {
+                          const poses = [
+                            "-translate-x-12 translate-y-2 -rotate-12 scale-95 z-10 opacity-80",
+                            "translate-x-0 translate-y-0 rotate-0 scale-105 z-20 opacity-100",
+                            "translate-x-12 translate-y-2 rotate-12 scale-95 z-10 opacity-80",
+                          ];
+                          const hoverFan = [
+                            "group-hover/deck:-translate-x-16 group-hover/deck:-rotate-[14deg]",
+                            "group-hover/deck:-translate-y-1.5 group-hover/deck:scale-110",
+                            "group-hover/deck:translate-x-16 group-hover/deck:rotate-[14deg]",
+                          ];
+                          return (
+                            <button
+                              key={stackTrack.id}
+                              type="button"
+                              onClick={() => playTrack(stackTrack)}
+                              title={`Play ${stackTrack.title} — ${stackTrack.artist}`}
+                              className={cn(
+                                "group/card absolute w-24 h-24 rounded-2xl overflow-hidden border border-white/20 shadow-[0_14px_34px_rgba(0,0,0,0.6)] transition-all duration-500 ease-out",
+                                "hover:!z-30 hover:!-translate-y-3 hover:!scale-110 hover:!rotate-0 hover:!opacity-100",
+                                poses[sIdx] || poses[1],
+                                hoverFan[sIdx] || ""
+                              )}
+                            >
+                              <img
+                                src={stackTrack.coverUrl}
+                                alt={stackTrack.title}
+                                className="w-full h-full object-cover"
+                              />
+                              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-black/20 to-transparent opacity-0 group-hover/card:opacity-100 transition-opacity flex flex-col items-center justify-end p-2">
+                                <Play className="w-5 h-5 text-white fill-white mb-1 drop-shadow" />
+                                <span className="text-[10px] font-semibold text-white truncate w-full text-center">
+                                  {stackTrack.title}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
                     </div>
                   )}
+
+                  {/* Option 1: Live 2-Line Apple Word-by-Word Lyric Spotlight */}
+                  <button
+                    type="button"
+                    onClick={() => window.dispatchEvent(new CustomEvent("open-fullscreen"))}
+                    className="group/lyrics w-full text-right space-y-1.5 px-2 py-1 rounded-xl hover:bg-white/[0.04] transition-colors"
+                    title="Open Fullscreen Lyrics"
+                  >
+                    {heroLyricSpotlight ? (
+                      <div key={heroLyricSpotlight.index} className="space-y-1 animate-in fade-in slide-in-from-bottom-1 duration-300">
+                        <div
+                          ref={heroLyricLineRef}
+                          className="text-sm sm:text-[15px] font-bold tracking-tight leading-snug text-right line-clamp-1"
+                        >
+                          {heroLyricSpotlight.isSynced ? (
+                            heroLyricSpotlight.current
+                              .split(" ")
+                              .filter((w) => w.length > 0)
+                              .map((word, wi) => (
+                                <span
+                                  key={wi}
+                                  className="hero-lyric-word inline-block"
+                                  style={{
+                                    backgroundColor: "rgba(255, 255, 255, 0.28)",
+                                    backgroundImage: "none",
+                                    WebkitBackgroundClip: "text",
+                                    backgroundClip: "text",
+                                    WebkitTextFillColor: "transparent",
+                                    padding: "0.14em 0.14em",
+                                    marginTop: "-0.14em",
+                                    marginBottom: "-0.14em",
+                                    willChange: "background-image, filter",
+                                  }}
+                                >
+                                  {word}
+                                </span>
+                              ))
+                          ) : (
+                            <span className="text-white/90">{heroLyricSpotlight.current}</span>
+                          )}
+                        </div>
+                        {heroLyricSpotlight.next && (
+                          <p className="text-xs text-white/40 truncate pl-4">
+                            {heroLyricSpotlight.next}
+                          </p>
+                        )}
+                      </div>
+                    ) : (
+                      <>
+                        <p className="text-xs font-medium text-white/60 group-hover/lyrics:text-white/90 transition-colors">
+                          Open Fullscreen Lyrics →
+                        </p>
+                        <p className="text-[11px] text-white/35 truncate">
+                          {featuredTrack.title} • {featuredTrack.artist}
+                        </p>
+                      </>
+                    )}
+                  </button>
                 </div>
-              </GlassCard>
+              </div>
             </section>
           ) : null}
 
@@ -391,7 +725,7 @@ export default function Home() {
               style={{ contentVisibility: "auto" }}
             >
               {apiTracks.slice(15, 15 + visibleCount).map((track) => (
-                <TrackCard key={track.id} track={track} onAddToPlaylist={setPlaylistTrack} />
+                <TrackCard key={track.id} track={track} allTracks={apiTracks} onAddToPlaylist={setPlaylistTrack} />
               ))}
             </div>
             {playlistTrack && (
@@ -434,10 +768,44 @@ export default function Home() {
   );
 }
 
-function TrackCard({ track, onAddToPlaylist }: { track: Track; onAddToPlaylist: (t: Track) => void }) {
-  const { currentTrack, isPlaying, playTrack, togglePlay } = usePlayer();
+function buildVibeMatchedQueue(selected: Track, pool: Track[]): Track[] {
+  const mood = selected.mood || "romantic";
+  const isSelectedDevotional = mood === "devotional" || isDevotionalContent(selected.title, selected.artist);
+
+  if (isSelectedDevotional) {
+    const same = pool.filter(
+      (t) => t.id !== selected.id && (t.mood === "devotional" || isDevotionalContent(t.title, t.artist))
+    );
+    return [selected, ...same];
+  }
+
+  const quietMoods = new Set(["chill", "sad", "romantic"]);
+  const isQuiet = quietMoods.has(mood);
+
+  const nonDevotional = pool.filter(
+    (t) => t.id !== selected.id && t.mood !== "devotional" && !isDevotionalContent(t.title, t.artist)
+  );
+  const exactMood = nonDevotional.filter((t) => t.mood === mood);
+  const compatible = isQuiet
+    ? nonDevotional.filter((t) => t.mood !== mood && quietMoods.has(t.mood || ""))
+    : nonDevotional.filter((t) => t.mood !== mood);
+
+  return [selected, ...exactMood, ...compatible].slice(0, 40);
+}
+
+function TrackCard({ track, allTracks, onAddToPlaylist }: { track: Track; allTracks: Track[]; onAddToPlaylist: (t: Track) => void }) {
+  const { currentTrack, queue, progress, isPlaying, playTrack, togglePlay, setQueue } = usePlayer();
   const { toggleFavorite, isFavorite } = useMongoFavorites();
   const isActive = currentTrack?.id === track.id;
+
+  const handleCardPlay = () => {
+    if (isActive) {
+      togglePlay();
+      return;
+    }
+    setQueue(buildVibeMatchedQueue(track, allTracks));
+    playTrack(track);
+  };
 
   return (
     <GlassCard
@@ -447,7 +815,7 @@ function TrackCard({ track, onAddToPlaylist }: { track: Track; onAddToPlaylist: 
       )}
       hover
     >
-      <div className="relative group cursor-pointer flex-shrink-0" onClick={() => isActive ? togglePlay() : playTrack(track)}>
+      <div className="relative group cursor-pointer flex-shrink-0" onClick={handleCardPlay}>
         <img src={track.coverUrl} alt={track.title} loading="lazy" className="w-12 h-12 rounded-lg object-cover" />
           {isActive && isPlaying && (
             <div className="absolute inset-0 rounded-lg border-2 border-primary animate-pulse" />

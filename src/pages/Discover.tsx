@@ -6,6 +6,7 @@ import { usePlayer, Track } from "@/contexts/PlayerContext";
 import { useMongoFavorites } from "@/hooks/useMongoFavorites";
 import { AddToPlaylistModal } from "@/components/playlist/AddToPlaylistModal";
 import { Play, TrendingUp, Sparkles, Music2, Heart, Loader2, ListPlus } from "lucide-react";
+import { SmartRadioMixes } from "@/components/discover/SmartRadioMixes";
 import { cn } from "@/lib/utils";
 
 // Convert JioSaavn track to player Track format (with optional mood)
@@ -18,6 +19,9 @@ const jiosaavnToTrack = (song: JioSaavnTrack, mood?: string): Track => ({
   audioUrl: song.audioUrl,
   duration: song.duration,
   mood,
+  tags: song.tags,
+  year: song.year,
+  language: song.language,
 });
 
 const MOODS = [
@@ -297,6 +301,9 @@ export default function Discover() {
           </h1>
           <p className="text-muted-foreground">Explore millions of songs from around the world</p>
         </div>
+
+        {/* Smart Release & Vibe Radio Mixes */}
+        <SmartRadioMixes newReleases={newReleases} trending={trending} />
 
         {/* Mood Selection */}
         <section>

@@ -7,6 +7,7 @@ interface SeekBarProps {
   isPlaying?: boolean;
   onSeek: (seconds: number) => void;
   size?: "mini" | "fullscreen";
+  variant?: "default" | "white";
   className?: string;
 }
 
@@ -16,6 +17,7 @@ export function SeekBar({
   isPlaying = false,
   onSeek,
   size = "mini",
+  variant = "default",
   className,
 }: SeekBarProps) {
   const [internalValue, setInternalValue] = useState(value);
@@ -115,8 +117,8 @@ export function SeekBar({
         <div
           className={cn(
             "absolute inset-0 rounded-full",
-            size === "fullscreen"
-              ? "bg-gradient-to-r from-white/70 via-white to-white shadow-[0_0_12px_rgba(255,255,255,0.8)]"
+            size === "fullscreen" || variant === "white"
+              ? "bg-gradient-to-r from-white/75 via-white to-white shadow-[0_0_10px_rgba(255,255,255,0.65)]"
               : "bg-gradient-to-r from-rose-500 via-pink-500 to-fuchsia-500 shadow-[0_0_12px_rgba(236,72,153,0.5)]"
           )}
         />

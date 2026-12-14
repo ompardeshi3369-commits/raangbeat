@@ -4,7 +4,6 @@ import { NeonButton } from "@/components/ui/NeonButton";
 import { Home, Library, Users, User, LogOut, Menu, X, Search, Youtube } from "lucide-react";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
-import { SearchModal } from "@/components/search/SearchModal";
 
 const navLinks = [
   { to: "/home", label: "Home", icon: Home },
@@ -18,7 +17,6 @@ export function Navbar() {
   const { user, signOut } = useAuth();
   const location = useLocation();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [showSearch, setShowSearch] = useState(false);
 
   return (
     <>
@@ -30,13 +28,13 @@ export function Navbar() {
 
           {/* Search Button - Desktop */}
           <button
-            onClick={() => setShowSearch(true)}
+            onClick={() => window.dispatchEvent(new CustomEvent("open-command-search"))}
             className="hidden md:flex items-center gap-2 px-4 py-2 rounded-xl bg-muted/50 border border-border/50 text-muted-foreground hover:text-foreground hover:border-primary/50 transition-all group"
           >
             <Search className="w-4 h-4 group-hover:text-primary transition-colors" />
             <span className="text-sm">Search songs & artists...</span>
             <kbd className="hidden lg:inline-flex h-5 px-1.5 items-center rounded border border-border/50 text-xs text-muted-foreground">
-              ⌘K
+              Ctrl K
             </kbd>
           </button>
 
@@ -70,7 +68,7 @@ export function Navbar() {
           {/* Mobile Controls */}
           <div className="flex md:hidden items-center gap-2">
             <button
-              onClick={() => setShowSearch(true)}
+              onClick={() => window.dispatchEvent(new CustomEvent("open-command-search"))}
               className="p-2 rounded-lg hover:bg-muted/50 transition-colors"
             >
               <Search className="w-5 h-5" />
@@ -121,8 +119,6 @@ export function Navbar() {
           </div>
         )}
       </header>
-
-      <SearchModal isOpen={showSearch} onClose={() => setShowSearch(false)} />
     </>
   );
 }

@@ -1,8 +1,9 @@
-import { useState, forwardRef } from "react";
+import { useState, forwardRef, useMemo } from "react";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { cn } from "@/lib/utils";
-import { Music, Zap, Volume2, Waves } from "lucide-react";
+import { Music, Zap, Volume2, Waves, Sparkles, RotateCcw } from "lucide-react";
 
 interface EqualizerModalProps {
   isOpen: boolean;
@@ -12,6 +13,11 @@ interface EqualizerModalProps {
   currentBands: number[];
   bassBoost: number;
   onBassBoostChange: (value: number) => void;
+  automixEnabled: boolean;
+  onAutomixToggle: (enabled: boolean) => void;
+  crossfadeSeconds: number;
+  onCrossfadeChange: (seconds: number) => void;
+  isCrossfading?: boolean;
 }
 
 export interface EqualizerPreset {
@@ -49,11 +55,26 @@ export function EqualizerModal({
   currentBands,
   bassBoost,
   onBassBoostChange,
+  automixEnabled,
+  onAutomixToggle,
+  crossfadeSeconds,
+  onCrossfadeChange,
+  isCrossfading = false,
 }: EqualizerModalProps) {
-  const [activePreset, setActivePreset] = useState<string>("Flat");
+  const detectedPreset = useMemo(() => {
+    const match = presets.find(
+      (p) =>
+        p.bassBoost === bassBoost &&
+        p.bands.every((b, idx) => b === currentBands[idx])
+    );
+    return match ? match.name : "Custom";
+  }, [currentBands, bassBoost]);
+
+  const [manualPreset, setManualPreset] = useState<string | null>(null);
+  const activePreset = manualPreset && detectedPreset !== "Custom" ? manualPreset : detectedPreset;
 
   const handlePresetClick = (preset: EqualizerPreset) => {
-    setActivePreset(preset.name);
+    setManualPreset(preset.name);
     onApplyPreset(preset);
   };
 
@@ -61,19 +82,92 @@ export function EqualizerModal({
     const newBands = [...currentBands];
     newBands[index] = value[0];
     onBandChange(newBands);
-    setActivePreset("Custom");
+    setManualPreset(null);
+  };
+
+  const isFlat = bassBoost === 0 && currentBands.every((b) => b === 0);
+
+  const handleResetEq = () => {
+    setManualPreset("Flat");
+    onApplyPreset(presets[0]);
   };
 
   return (
     <Dialog open={isOpen} onOpenChange={onClose}>
       <DialogContent className="sm:max-w-2xl glass-card border-border/50 max-h-[90vh] overflow-y-auto">
-        <div className="mb-4">
+        <div className="mb-4 flex items-center justify-between pr-8 gap-3">
           <EqualizerDialogTitle className="gradient-text text-xl flex items-center gap-2">
-            <Waves className="w-5 h-5" /> Equalizer & Audio Effects
+            <Waves className="w-5 h-5" /> Equalizer & Automix
           </EqualizerDialogTitle>
+          <button
+            type="button"
+            onClick={handleResetEq}
+            disabled={isFlat}
+            className={cn(
+              "inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border transition-all",
+              isFlat
+                ? "opacity-40 cursor-not-allowed bg-muted/30 border-border/40 text-muted-foreground"
+                : "bg-muted/50 hover:bg-muted border-border/60 text-foreground hover:border-primary/50"
+            )}
+            title="Reset all frequency bands and bass boost to Flat (0 dB)"
+          >
+            <RotateCcw className="w-3.5 h-3.5" />
+            <span>Reset</span>
+          </button>
           <DialogDescription className="sr-only">
-            Adjust equalizer settings and audio effects for your music
+            Adjust real-time equalizer settings, bass boost, and automix crossfade
           </DialogDescription>
+        </div>
+
+        {/* Automix Crossfade Section */}
+        <div className="mb-4 p-4 rounded-xl bg-gradient-to-r from-primary/10 via-accent/10 to-neon-purple/10 border border-primary/25">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <div className="p-2 rounded-lg bg-primary/15 text-primary">
+                <Sparkles className="w-4 h-4" />
+              </div>
+              <div>
+                <div className="flex items-center gap-2">
+                  <span className="font-medium text-sm">Automix Crossfade</span>
+                  {isCrossfading && (
+                    <span className="text-[10px] px-2 py-0.5 rounded-full bg-primary/20 text-primary font-semibold animate-pulse">
+                      MIXING LIVE
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-muted-foreground">
+                  Seamlessly blend tracks together before each song ends
+                </p>
+              </div>
+            </div>
+            <Switch
+              checked={automixEnabled}
+              onCheckedChange={onAutomixToggle}
+              aria-label="Toggle Automix Crossfade"
+            />
+          </div>
+
+          {automixEnabled && (
+            <div className="mt-3 pt-3 border-t border-border/40 flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs text-muted-foreground">Crossfade Duration</span>
+              <div className="flex items-center gap-1.5">
+                {[2, 4, 6, 8].map((sec) => (
+                  <button
+                    key={sec}
+                    onClick={() => onCrossfadeChange(sec)}
+                    className={cn(
+                      "px-2.5 py-1 rounded-lg text-xs font-mono font-medium transition-all",
+                      crossfadeSeconds === sec
+                        ? "bg-primary text-primary-foreground shadow-[0_0_12px_hsl(190_100%_50%/0.35)]"
+                        : "bg-muted/50 text-muted-foreground hover:text-foreground hover:bg-muted"
+                    )}
+                  >
+                    {sec}s
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Bass Boost Section */}

@@ -1,6 +1,6 @@
 import { useState, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
 import { usePlayer } from "@/contexts/PlayerContext";
-import { AudioVisualizer } from "@/components/effects/AudioVisualizer";
 import { LyricsModal } from "./LyricsModal";
 import { QueueModal } from "./QueueModal";
 import { SleepTimerModal } from "./SleepTimerModal";
@@ -43,10 +43,14 @@ function formatTime(seconds: number): string {
 }
 
 export function MusicPlayer() {
+  const navigate = useNavigate();
   const {
     currentTrack, isPlaying, progress, duration, volume,
     isShuffled, repeatMode, sleepTimer, togglePlay, nextTrack, previousTrack,
     seekTo, setVolume, toggleShuffle, toggleRepeat, setSleepTimer,
+    eqBands, bassBoost, setEqBands, setBassBoost,
+    automixEnabled, setAutomixEnabled, crossfadeSeconds, setCrossfadeSeconds,
+    isCrossfading,
   } = usePlayer();
 
   const { user } = useAuth();
@@ -61,9 +65,17 @@ export function MusicPlayer() {
   const [isExpanded, setIsExpanded] = useState(false);
   const [showFullscreen, setShowFullscreen] = useState(false);
 
-  // Equalizer state
-  const [eqBands, setEqBands] = useState<number[]>([0, 0, 0, 0, 0, 0, 0, 0]);
-  const [bassBoost, setBassBoost] = useState(0);
+  // Listen for global command palette actions
+  useEffect(() => {
+    const onOpenEqualizer = () => setShowEqualizer(true);
+    const onOpenFullscreen = () => setShowFullscreen(true);
+    window.addEventListener("open-equalizer", onOpenEqualizer);
+    window.addEventListener("open-fullscreen", onOpenFullscreen);
+    return () => {
+      window.removeEventListener("open-equalizer", onOpenEqualizer);
+      window.removeEventListener("open-fullscreen", onOpenFullscreen);
+    };
+  }, []);
 
   // Reactions state
   const [activeReaction, setActiveReaction] = useState<string | null>(null);
@@ -118,287 +130,191 @@ export function MusicPlayer() {
   if (!currentTrack || !user) return null;
 
   const trackIsFavorite = isFavorite(currentTrack.id);
-  const hasEqActive = eqBands.some((b) => b !== 0) || bassBoost !== 0;
+  const hasEqActive = eqBands.some((b) => b !== 0) || bassBoost !== 0 || automixEnabled;
+  const totalDuration = duration || currentTrack.duration || 0;
 
   return (
     <>
-      <div className={cn(
-        "fixed bottom-0 left-0 right-0 z-50 backdrop-blur-xl bg-background/90 border-t border-border/50 transition-all duration-500 ease-out",
-        "animate-fade-in",
-        isExpanded ? "h-auto" : ""
-      )}>
-        {/* Animated glow effect */}
-        {isPlaying && (
+      <div className="fixed bottom-3 left-3 right-3 z-50 pointer-events-none">
+        <div
+          className={cn(
+            "pointer-events-auto relative mx-auto max-w-6xl rounded-2xl overflow-hidden",
+            "backdrop-blur-2xl bg-[#0d0e14]/82 border border-white/12",
+            "shadow-[0_20px_50px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(255,255,255,0.14)]",
+            "transition-all duration-500 ease-out animate-fade-in"
+          )}
+        >
+          {/* Adaptive blurred album cover ambient tint */}
           <div className="absolute inset-0 pointer-events-none overflow-hidden">
-            <div className={cn(
-              "absolute -inset-1 opacity-30 blur-xl transition-all duration-1000",
-              currentTrack.mood === "romantic" && "bg-gradient-to-r from-pink-500/20 via-transparent to-pink-500/20",
-              currentTrack.mood === "sad" && "bg-gradient-to-r from-blue-500/20 via-transparent to-blue-500/20",
-              currentTrack.mood === "chill" && "bg-gradient-to-r from-green-500/20 via-transparent to-green-500/20",
-              currentTrack.mood === "party" && "bg-gradient-to-r from-purple-500/20 via-transparent to-purple-500/20",
-              !currentTrack.mood && "bg-gradient-to-r from-primary/20 via-transparent to-primary/20"
-            )} style={{ animation: 'pulse 3s ease-in-out infinite' }} />
-          </div>
-        )}
-
-        {/* Mood indicator strip with animation */}
-        {currentTrack.mood && (
-          <div className={cn(
-            "h-1 w-full relative overflow-hidden",
-            currentTrack.mood === "romantic" && "bg-gradient-to-r from-pink-500 via-red-500 to-pink-500",
-            currentTrack.mood === "sad" && "bg-gradient-to-r from-blue-500 via-indigo-500 to-blue-500",
-            currentTrack.mood === "chill" && "bg-gradient-to-r from-green-500 via-teal-500 to-green-500",
-            currentTrack.mood === "party" && "bg-gradient-to-r from-purple-500 via-pink-500 to-purple-500",
-          )}>
-            {isPlaying && (
-              <div
-                className="absolute inset-0 bg-gradient-to-r from-transparent via-white/40 to-transparent"
-                style={{ animation: 'shimmer 2s ease-in-out infinite' }}
+            {currentTrack.coverUrl && (
+              <img
+                src={currentTrack.coverUrl}
+                alt=""
+                className="w-full h-full object-cover blur-3xl opacity-25 scale-150 saturate-150 transition-opacity duration-700"
               />
             )}
-          </div>
-        )}
-
-        {/* Main Player Content */}
-        <div className="max-w-7xl mx-auto px-4 py-3 relative">
-          <div className="flex items-center gap-4">
-            {/* Track Info */}
-            <div className="flex items-center gap-3 min-w-0 w-48 sm:w-56 flex-shrink-0">
-              <div className="relative group flex-shrink-0">
-                <img
-                  src={currentTrack.coverUrl}
-                  alt={currentTrack.title}
-                  className={cn(
-                    "w-12 h-12 sm:w-14 sm:h-14 rounded-xl object-cover transition-all duration-300",
-                    isPlaying && "ring-2 ring-primary/50 shadow-lg shadow-primary/20"
-                  )}
-                />
-                {isPlaying && (
-                  <div className="absolute -inset-1 rounded-xl bg-primary/20 blur-md -z-10 animate-pulse" />
-                )}
-              </div>
-              <div className="min-w-0 flex-1">
-                <p className="text-sm font-semibold truncate text-foreground">{currentTrack.title}</p>
-                <p className="text-xs text-muted-foreground truncate">{currentTrack.artist}</p>
-              </div>
-            </div>
-
-            {/* Seek Bar - Animated + Draggable */}
-            <div className="flex-1 flex items-center gap-3 min-w-0">
-              <span className="text-xs text-muted-foreground w-10 text-right hidden sm:block font-mono">
-                {formatTime(progress)}
-              </span>
-
-              <div className="flex-1 min-w-0">
-                <SeekBar
-                  value={progress}
-                  duration={duration || currentTrack.duration || 0}
-                  isPlaying={isPlaying}
-                  onSeek={seekTo}
-                  size="mini"
-                />
-              </div>
-
-              <span className="text-xs text-muted-foreground w-10 hidden sm:block font-mono">
-                {formatTime(duration || currentTrack.duration || 0)}
-              </span>
-            </div>
-
-            {/* Controls - Enhanced */}
-            <div className="flex items-center gap-2">
-              <button
-                onClick={previousTrack}
-                className="p-2.5 rounded-full bg-muted/30 hover:bg-muted/50 transition-all hover:scale-110 active:scale-95 border border-border/30"
-              >
-                <SkipBack className="w-5 h-5" />
-              </button>
-
-              <button
-                onClick={togglePlay}
-                className={cn(
-                  "w-14 h-14 rounded-full flex items-center justify-center transition-all duration-300 relative overflow-hidden",
-                  "bg-gradient-to-br from-primary via-accent to-neon-purple",
-                  "shadow-xl hover:shadow-2xl hover:shadow-primary/40 hover:scale-105 active:scale-95",
-                  "border-2 border-white/20"
-                )}
-              >
-                {/* Animated ring when playing */}
-                {isPlaying && (
-                  <div className="absolute inset-0 rounded-full border-2 border-white/30 animate-ping" style={{ animationDuration: '1.5s' }} />
-                )}
-                {/* Inner glow */}
-                <div className="absolute inset-1 rounded-full bg-gradient-to-br from-white/20 to-transparent" />
-                {isPlaying ? (
-                  <Pause className="w-6 h-6 text-white relative z-10" />
-                ) : (
-                  <Play className="w-6 h-6 text-white ml-0.5 relative z-10" />
-                )}
-              </button>
-
-              <button
-                onClick={nextTrack}
-                className="p-2.5 rounded-full bg-muted/30 hover:bg-muted/50 transition-all hover:scale-110 active:scale-95 border border-border/30"
-              >
-                <SkipForward className="w-5 h-5" />
-              </button>
-            </div>
-
-            {/* Quick Actions */}
-            <div className="flex items-center gap-1">
-              {user && currentTrack && (
-                <button
-                  onClick={() => toggleFavorite(currentTrack.id, currentTrack)}
-                  className={cn(
-                    "p-2 rounded-full hover:bg-muted/50 transition-all hover:scale-110",
-                    trackIsFavorite && "text-destructive"
-                  )}
-                >
-                  <Heart className={cn(
-                    "w-5 h-5 transition-transform",
-                    trackIsFavorite && "fill-current animate-pulse"
-                  )} />
-                </button>
-              )}
-
-              <button
-                onClick={toggleShuffle}
-                className={cn(
-                  "p-2 rounded-full hover:bg-muted/50 transition-all hover:scale-110 hidden md:flex",
-                  isShuffled && "text-primary bg-primary/10"
-                )}
-              >
-                <Shuffle className="w-5 h-5" />
-              </button>
-
-              <button
-                onClick={toggleRepeat}
-                className={cn(
-                  "p-2 rounded-full hover:bg-muted/50 transition-all hover:scale-110 hidden md:flex",
-                  repeatMode !== "none" && "text-primary bg-primary/10"
-                )}
-              >
-                {repeatMode === "one" ? <Repeat1 className="w-5 h-5" /> : <Repeat className="w-5 h-5" />}
-              </button>
-
-              {/* Visualizer */}
-              <div className="hidden lg:block w-16 h-10 mx-1">
-                <AudioVisualizer isPlaying={isPlaying} barCount={8} variant="spectrum" />
-              </div>
-
-              {/* Volume */}
-              <div className="hidden md:flex items-center gap-2 bg-muted/30 rounded-full px-3 py-2">
-                <button
-                  onClick={() => setVolume(volume === 0 ? 0.7 : 0)}
-                  className="p-1 hover:bg-muted/50 rounded-full transition-colors"
-                >
-                  {volume === 0 ? <VolumeX className="w-5 h-5" /> : <Volume2 className="w-5 h-5" />}
-                </button>
-                <VolumeBar
-                  value={volume}
-                  onChange={setVolume}
-                  className="w-20"
-                />
-              </div>
-
-              {/* YouTube Video Button */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() => setShowYouTube(true)}
-                    className="p-2 rounded-full hover:bg-red-600/20 hover:text-red-400 transition-all hover:scale-110 text-muted-foreground"
-                  >
-                    <Youtube className="w-5 h-5" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>Watch Video on YouTube</TooltipContent>
-              </Tooltip>
-
-              {/* Fullscreen Button */}
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <button
-                    onClick={() => setShowFullscreen(true)}
-                    className="p-2 rounded-full hover:bg-muted/50 transition-all hover:scale-110"
-                  >
-                    <Maximize2 className="w-5 h-5" />
-                  </button>
-                </TooltipTrigger>
-                <TooltipContent>Fullscreen Mode</TooltipContent>
-              </Tooltip>
-
-              {/* Expand Button */}
-              <button
-                onClick={() => setIsExpanded(!isExpanded)}
-                className={cn(
-                  "p-2 rounded-full hover:bg-muted/50 transition-all hover:scale-110",
-                  isExpanded && "bg-primary/10 text-primary rotate-180"
-                )}
-              >
-                <ChevronUp className="w-5 h-5 transition-transform duration-300" />
-              </button>
-            </div>
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/30 to-white/[0.03]" />
           </div>
 
-          {/* Expanded Controls */}
-          {isExpanded && (
-            <div className="pt-3 pb-1 border-t border-border/30 mt-2 animate-fade-in">
-              <div className="flex items-center justify-center gap-2 flex-wrap">
-                {/* Reactions */}
-                <div className="relative">
-                  <Tooltip>
-                    <TooltipTrigger asChild>
-                      <button
-                        onClick={() => setShowReactionPicker(!showReactionPicker)}
-                        className={cn(
-                          "p-2 rounded-xl hover:bg-muted/50 transition-all border border-border/50",
-                          activeReaction && "text-primary border-primary/50"
-                        )}
-                      >
-                        {activeReaction ? (
-                          <span className="text-base">{activeReaction}</span>
-                        ) : (
-                          <Flame className="w-4 h-4" />
-                        )}
-                      </button>
-                    </TooltipTrigger>
-                    <TooltipContent>React</TooltipContent>
-                  </Tooltip>
+          {/* Main Apple Liquid-Glass 3-Zone Bar */}
+          <div className="relative px-3.5 sm:px-5 py-2.5">
+            <div className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[minmax(0,1fr)_minmax(280px,460px)_minmax(0,1fr)] items-center gap-3 md:gap-5">
+              {/* LEFT: Artwork + Track Info + Favorite */}
+              <div className="flex items-center gap-3 min-w-0">
+                <button
+                  type="button"
+                  onClick={() => setShowFullscreen(true)}
+                  className="relative group flex-shrink-0 w-12 h-12 rounded-xl overflow-hidden border border-white/15 shadow-lg focus:outline-none"
+                  title="Open Fullscreen Player"
+                >
+                  <img
+                    src={currentTrack.coverUrl}
+                    alt={currentTrack.title}
+                    className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                  />
+                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                    <Maximize2 className="w-4 h-4 text-white" />
+                  </div>
+                </button>
 
-                  {showReactionPicker && (
-                    <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 p-2 rounded-xl bg-card/95 backdrop-blur-xl border border-border/50 flex gap-1 animate-scale-in">
-                      {["🔥", "❤️", "🎵", "💯", "✨", "🎶"].map((emoji) => (
-                        <button
-                          key={emoji}
-                          onClick={() => handleReaction(emoji)}
-                          className={cn(
-                            "w-8 h-8 rounded-lg hover:bg-muted/50 flex items-center justify-center text-lg transition-all hover:scale-110",
-                            activeReaction === emoji && "bg-primary/20"
-                          )}
-                        >
-                          {emoji}
-                        </button>
-                      ))}
-                    </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setShowFullscreen(true)}
+                      className="text-sm font-semibold truncate text-white hover:text-white/85 transition-colors text-left"
+                    >
+                      {currentTrack.title}
+                    </button>
+                    {isCrossfading && (
+                      <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-white/15 text-white/90 font-semibold tracking-wider uppercase flex-shrink-0 border border-white/15">
+                        Automix
+                      </span>
+                    )}
+                  </div>
+                  {currentTrack.artistId ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigate(`/artist/${currentTrack.artistId}`, {
+                          state: { preloadedArtist: { id: currentTrack.artistId, name: currentTrack.artist } },
+                        })
+                      }
+                      className="text-xs text-white/55 hover:text-white/90 transition-colors truncate block max-w-full text-left"
+                    >
+                      {currentTrack.artist}
+                    </button>
+                  ) : (
+                    <p className="text-xs text-white/55 truncate">{currentTrack.artist}</p>
                   )}
                 </div>
 
-                <Tooltip>
-                  <TooltipTrigger asChild>
-                    <button
-                      onClick={() => setShowEqualizer(true)}
-                      className={cn("p-2 rounded-xl hover:bg-muted/50 transition-colors border border-border/50", hasEqActive && "text-primary border-primary/50")}
-                    >
-                      <SlidersHorizontal className="w-4 h-4" />
-                    </button>
-                  </TooltipTrigger>
-                  <TooltipContent>Equalizer</TooltipContent>
-                </Tooltip>
+                {user && (
+                  <button
+                    onClick={() => toggleFavorite(currentTrack.id, currentTrack)}
+                    className={cn(
+                      "p-1.5 rounded-full transition-all hover:scale-110 flex-shrink-0",
+                      trackIsFavorite
+                        ? "text-rose-400 hover:bg-rose-500/15"
+                        : "text-white/45 hover:text-white hover:bg-white/10"
+                    )}
+                    title={trackIsFavorite ? "Remove from Favorites" : "Add to Favorites"}
+                  >
+                    <Heart className={cn("w-4 h-4", trackIsFavorite && "fill-current")} />
+                  </button>
+                )}
+              </div>
 
+              {/* CENTER: Apple Transport + Crisp Scrubber */}
+              <div className="flex flex-col items-center gap-1.5 w-full">
+                <div className="flex items-center gap-2 sm:gap-3.5">
+                  <button
+                    onClick={toggleShuffle}
+                    className={cn(
+                      "relative p-1.5 rounded-full transition-colors hidden md:flex items-center justify-center",
+                      isShuffled
+                        ? "text-white bg-white/15"
+                        : "text-white/45 hover:text-white hover:bg-white/10"
+                    )}
+                    title="Shuffle"
+                  >
+                    <Shuffle className="w-3.5 h-3.5" />
+                  </button>
+
+                  <button
+                    onClick={previousTrack}
+                    className="p-1.5 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-all active:scale-90 hidden sm:flex"
+                    title="Previous"
+                  >
+                    <SkipBack className="w-4 h-4 fill-current" />
+                  </button>
+
+                  <button
+                    onClick={togglePlay}
+                    className="w-9 h-9 sm:w-10 sm:h-10 rounded-full bg-white text-black flex items-center justify-center shadow-[0_4px_18px_rgba(255,255,255,0.28)] hover:scale-105 active:scale-95 transition-all"
+                    title={isPlaying ? "Pause" : "Play"}
+                  >
+                    {isPlaying ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current ml-0.5" />
+                    )}
+                  </button>
+
+                  <button
+                    onClick={nextTrack}
+                    className="p-1.5 rounded-full text-white/75 hover:text-white hover:bg-white/10 transition-all active:scale-90"
+                    title="Next"
+                  >
+                    <SkipForward className="w-4 h-4 fill-current" />
+                  </button>
+
+                  <button
+                    onClick={toggleRepeat}
+                    className={cn(
+                      "relative p-1.5 rounded-full transition-colors hidden md:flex items-center justify-center",
+                      repeatMode !== "none"
+                        ? "text-white bg-white/15"
+                        : "text-white/45 hover:text-white hover:bg-white/10"
+                    )}
+                    title="Repeat"
+                  >
+                    {repeatMode === "one" ? <Repeat1 className="w-3.5 h-3.5" /> : <Repeat className="w-3.5 h-3.5" />}
+                  </button>
+                </div>
+
+                {/* Desktop Seek Scrubber */}
+                <div className="hidden md:flex items-center gap-2.5 w-full">
+                  <span className="text-[10px] text-white/45 w-8 text-right font-mono tabular-nums">
+                    {formatTime(progress)}
+                  </span>
+                  <div className="flex-1 min-w-0">
+                    <SeekBar
+                      value={progress}
+                      duration={totalDuration}
+                      isPlaying={isPlaying}
+                      onSeek={seekTo}
+                      variant="white"
+                    />
+                  </div>
+                  <span className="text-[10px] text-white/45 w-8 font-mono tabular-nums">
+                    {formatTime(totalDuration)}
+                  </span>
+                </div>
+              </div>
+
+              {/* RIGHT: Quick Apple Utilities + Volume */}
+              <div className="hidden md:flex items-center justify-end gap-1">
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
                       onClick={() => setShowLyrics(true)}
-                      className={cn("p-2 rounded-xl hover:bg-muted/50 transition-colors border border-border/50", currentLyrics && "text-primary border-primary/50")}
+                      className={cn(
+                        "p-2 rounded-full transition-colors",
+                        currentLyrics
+                          ? "text-white/85 hover:bg-white/10"
+                          : "text-white/40 hover:text-white hover:bg-white/10"
+                      )}
                     >
                       <Music2 className="w-4 h-4" />
                     </button>
@@ -410,40 +326,197 @@ export function MusicPlayer() {
                   <TooltipTrigger asChild>
                     <button
                       onClick={() => setShowQueue(true)}
-                      className="p-2 rounded-xl hover:bg-muted/50 transition-colors border border-border/50"
+                      className="p-2 rounded-full text-white/60 hover:text-white hover:bg-white/10 transition-colors"
                     >
                       <ListMusic className="w-4 h-4" />
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent>Queue</TooltipContent>
+                  <TooltipContent>Up Next Queue</TooltipContent>
                 </Tooltip>
 
                 <Tooltip>
                   <TooltipTrigger asChild>
                     <button
-                      onClick={() => setShowSleepTimer(true)}
-                      className={cn("p-2 rounded-xl hover:bg-muted/50 transition-colors border border-border/50", sleepTimer && "text-primary border-primary/50")}
+                      onClick={() => setShowEqualizer(true)}
+                      className={cn(
+                        "relative p-2 rounded-full transition-colors",
+                        hasEqActive
+                          ? "text-white bg-white/12"
+                          : "text-white/60 hover:text-white hover:bg-white/10"
+                      )}
                     >
-                      <Moon className="w-4 h-4" />
+                      <SlidersHorizontal className="w-4 h-4" />
+                      {hasEqActive && (
+                        <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      )}
                     </button>
                   </TooltipTrigger>
-                  <TooltipContent>{sleepTimer ? `${sleepTimer}min` : "Sleep Timer"}</TooltipContent>
+                  <TooltipContent>Equalizer & Automix</TooltipContent>
                 </Tooltip>
 
-                {/* Mobile Volume */}
-                <div className="md:hidden flex items-center gap-2 px-3 py-2 rounded-xl border border-border/50">
-                  <button onClick={() => setVolume(volume === 0 ? 0.7 : 0)} className="p-1">
-                    {volume === 0 ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setShowYouTube(true)}
+                      className="p-2 rounded-full text-white/60 hover:text-red-400 hover:bg-red-500/15 transition-colors"
+                    >
+                      <Youtube className="w-4 h-4" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Watch Music Video</TooltipContent>
+                </Tooltip>
+
+                {/* Apple Volume Pill */}
+                <div className="hidden lg:flex items-center gap-2 bg-white/[0.07] border border-white/10 rounded-full px-2.5 py-1.5 ml-1">
+                  <button
+                    onClick={() => setVolume(volume === 0 ? 0.7 : 0)}
+                    className="text-white/70 hover:text-white transition-colors"
+                    title={volume === 0 ? "Unmute" : "Mute"}
+                  >
+                    {volume === 0 ? <VolumeX className="w-3.5 h-3.5" /> : <Volume2 className="w-3.5 h-3.5" />}
                   </button>
-                  <VolumeBar
-                    value={volume}
-                    onChange={setVolume}
-                    className="w-20"
-                  />
+                  <VolumeBar value={volume} onChange={setVolume} variant="white" className="w-16" />
                 </div>
+
+                <Tooltip>
+                  <TooltipTrigger asChild>
+                    <button
+                      onClick={() => setShowFullscreen(true)}
+                      className="p-2 rounded-full text-white/75 hover:text-white bg-white/[0.08] hover:bg-white/15 border border-white/10 transition-all ml-1"
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                    </button>
+                  </TooltipTrigger>
+                  <TooltipContent>Fullscreen Mode</TooltipContent>
+                </Tooltip>
+
+                <button
+                  onClick={() => setIsExpanded(!isExpanded)}
+                  className={cn(
+                    "p-2 rounded-full text-white/50 hover:text-white hover:bg-white/10 transition-all",
+                    isExpanded && "bg-white/12 text-white rotate-180"
+                  )}
+                  title="More Controls"
+                >
+                  <ChevronUp className="w-4 h-4 transition-transform duration-300" />
+                </button>
               </div>
             </div>
-          )}
+
+            {/* Mobile Mini Seek Strip */}
+            <div className="flex md:hidden items-center gap-2 mt-2">
+              <span className="text-[10px] text-white/45 font-mono">{formatTime(progress)}</span>
+              <div className="flex-1 min-w-0">
+                <SeekBar
+                  value={progress}
+                  duration={totalDuration}
+                  isPlaying={isPlaying}
+                  onSeek={seekTo}
+                  variant="white"
+                />
+              </div>
+              <span className="text-[10px] text-white/45 font-mono">{formatTime(totalDuration)}</span>
+              <button
+                onClick={() => setIsExpanded(!isExpanded)}
+                className={cn(
+                  "p-1 rounded-full text-white/60 hover:text-white transition-transform",
+                  isExpanded && "rotate-180 text-white"
+                )}
+              >
+                <ChevronUp className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Expanded Frosted Utility Drawer */}
+            {isExpanded && (
+              <div className="pt-2.5 pb-1 border-t border-white/10 mt-2.5 animate-fade-in">
+                <div className="flex items-center justify-center gap-2 flex-wrap">
+                  <div className="relative">
+                    <button
+                      onClick={() => setShowReactionPicker(!showReactionPicker)}
+                      className={cn(
+                        "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-white/75 hover:text-white bg-white/[0.06] hover:bg-white/12 border border-white/10 transition-all",
+                        activeReaction && "border-white/30 bg-white/15 text-white"
+                      )}
+                    >
+                      {activeReaction ? <span>{activeReaction}</span> : <Flame className="w-3.5 h-3.5" />}
+                      <span>React</span>
+                    </button>
+
+                    {showReactionPicker && (
+                      <div className="absolute bottom-full left-1/2 -translate-x-1/2 mb-2 p-2 rounded-2xl bg-[#14151e]/95 backdrop-blur-2xl border border-white/15 flex gap-1 shadow-2xl animate-scale-in">
+                        {["🔥", "❤️", "🎵", "💯", "✨", "🎶"].map((emoji) => (
+                          <button
+                            key={emoji}
+                            onClick={() => handleReaction(emoji)}
+                            className={cn(
+                              "w-8 h-8 rounded-xl hover:bg-white/15 flex items-center justify-center text-lg transition-all hover:scale-110",
+                              activeReaction === emoji && "bg-white/20"
+                            )}
+                          >
+                            {emoji}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    onClick={() => setShowEqualizer(true)}
+                    className={cn(
+                      "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-white/75 hover:text-white bg-white/[0.06] hover:bg-white/12 border border-white/10 transition-colors",
+                      hasEqActive && "border-white/30 text-white"
+                    )}
+                  >
+                    <SlidersHorizontal className="w-3.5 h-3.5" />
+                    <span>Equalizer</span>
+                  </button>
+
+                  <button
+                    onClick={() => setShowLyrics(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-white/75 hover:text-white bg-white/[0.06] hover:bg-white/12 border border-white/10 transition-colors"
+                  >
+                    <Music2 className="w-3.5 h-3.5" />
+                    <span>Lyrics</span>
+                  </button>
+
+                  <button
+                    onClick={() => setShowQueue(true)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-white/75 hover:text-white bg-white/[0.06] hover:bg-white/12 border border-white/10 transition-colors"
+                  >
+                    <ListMusic className="w-3.5 h-3.5" />
+                    <span>Queue</span>
+                  </button>
+
+                  <button
+                    onClick={() => setShowSleepTimer(true)}
+                    className={cn(
+                      "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-white/75 hover:text-white bg-white/[0.06] hover:bg-white/12 border border-white/10 transition-colors",
+                      sleepTimer && "border-white/30 text-white"
+                    )}
+                  >
+                    <Moon className="w-3.5 h-3.5" />
+                    <span>{sleepTimer ? `${sleepTimer}m` : "Timer"}</span>
+                  </button>
+
+                  <button
+                    onClick={() => setShowFullscreen(true)}
+                    className="md:hidden flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs text-white/85 bg-white/12 border border-white/15"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>Fullscreen</span>
+                  </button>
+
+                  <div className="lg:hidden flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.06] border border-white/10">
+                    <button onClick={() => setVolume(volume === 0 ? 0.7 : 0)}>
+                      {volume === 0 ? <VolumeX className="w-3.5 h-3.5 text-white/70" /> : <Volume2 className="w-3.5 h-3.5 text-white/70" />}
+                    </button>
+                    <VolumeBar value={volume} onChange={setVolume} variant="white" className="w-20" />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
@@ -473,6 +546,11 @@ export function MusicPlayer() {
         currentBands={eqBands}
         bassBoost={bassBoost}
         onBassBoostChange={setBassBoost}
+        automixEnabled={automixEnabled}
+        onAutomixToggle={setAutomixEnabled}
+        crossfadeSeconds={crossfadeSeconds}
+        onCrossfadeChange={setCrossfadeSeconds}
+        isCrossfading={isCrossfading}
       />
       <FullscreenPlayer
         isOpen={showFullscreen}

@@ -74,6 +74,48 @@ export function deduplicateSongs<T extends { title: string; artist: string }>(so
 }
 
 /**
+ * Detects whether a track is devotional/religious (bhajan, aarti, chalisa, mantra, etc.)
+ * using strict word boundaries to avoid false positives like "aram", "vikram", or "hanumankind".
+ */
+export function isDevotionalContent(title = "", artist = "", album = ""): boolean {
+    const text = `${title} ${artist} ${album}`.toLowerCase();
+    if (!text.trim() || text.includes("hanumankind")) return false;
+    return /\b(bhakti|bhajan|bhajans|aarti|chalisa|mantra|stotra|stuti|shlok|vandana|devotional|kirtan|hanuman|parvati|kailash|bhole|bajrang|shankar|krishna|mahadev|shiv|shiva|ganesh|ganesha|ganpati|bappa|durga|mata|rama|shri\s+ram|sita\s+ram|jai\s+shri|jai\s+mata|sai\s+baba|namah|namo|hare\s+krishna|radhe)\b/i.test(
+        text
+    );
+}
+
+/**
+ * Infers a track's primary mood when explicit mood/tag metadata is absent.
+ */
+export function inferTrackMood(title = "", artist = "", explicitMood?: string, tags?: string[]): string | undefined {
+    if (explicitMood) return explicitMood.toLowerCase();
+    const matchedTag = tags?.find((t) =>
+        ["romantic", "sad", "party", "chill", "devotional", "workout"].includes(t.toLowerCase())
+    );
+    if (matchedTag) return matchedTag.toLowerCase();
+
+    const text = `${title} ${artist}`.toLowerCase();
+    if (isDevotionalContent(title, artist)) return "devotional";
+    if (/\b(lofi|slowed|reverb|chill|sukoon|acoustic|unplugged|soft|calm|peace|soothing|sufi|instrumental|rain|midnight)\b/i.test(text)) {
+        return "chill";
+    }
+    if (/\b(sad|dard|bewafa|lonely|broken|tadap|judai|tears|heartbreak|tanha|khamosh)\b/i.test(text)) {
+        return "sad";
+    }
+    if (/\b(party|dance|dj|club|nach|naach|bhangra|disco|thumka|groove)\b/i.test(text)) {
+        return "party";
+    }
+    if (/\b(workout|gym|pump|beast|motivation|dhurandhar|rap)\b/i.test(text)) {
+        return "workout";
+    }
+    if (/\b(love|ishq|pyar|pyaar|dil|mohabbat|romantic|sanam|jaan|humsafar|sajni|raanjhana)\b/i.test(text)) {
+        return "romantic";
+    }
+    return undefined;
+}
+
+/**
  * Shuffles an array using the Fisher-Yates algorithm.
  */
 export function shuffleArray<T>(array: T[]): T[] {

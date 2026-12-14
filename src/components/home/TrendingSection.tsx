@@ -6,8 +6,8 @@ import { AudioVisualizer } from "@/components/effects/AudioVisualizer";
 import { AnimatedActionButton } from "@/components/ui/AnimatedActionButton";
 import { usePlayer, Track } from "@/contexts/PlayerContext";
 import { useMongoFavorites } from "@/hooks/useMongoFavorites";
-import { jiosaavnApi, JioSaavnTrack, JioSaavnArtist } from "@/lib/jiosaavn";
-import { deduplicateSongs } from "@/lib/musicUtils";
+import { jiosaavnApi, JioSaavnTrack, JioSaavnArtist, cleanCollectionSongs } from "@/lib/jiosaavn";
+import { deduplicateSongs, isDevotionalContent, normalizeTitle } from "@/lib/musicUtils";
 import { Play, Pause, Heart, TrendingUp, Music2, Users, Disc3, Flame, Crown, Star, ListPlus, Shuffle } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { AddToPlaylistModal } from "@/components/playlist/AddToPlaylistModal";
@@ -22,6 +22,9 @@ const jiosaavnToTrack = (song: JioSaavnTrack): Track => ({
   audioUrl: song.audioUrl,
   duration: song.duration,
   mood: undefined,
+  tags: song.tags,
+  year: song.year,
+  language: song.language,
 });
 
 // Popular artists to feature
@@ -42,7 +45,7 @@ const tabConfig = {
   albums: { icon: Disc3, label: "Hot Albums", gradient: "from-cyan-500 to-emerald-500" },
 };
 
-import { useLocation } from "react-router-dom";
+import { useLocation, useSearchParams } from "react-router-dom";
 
 // Module-level cache — persists across page navigations
 let cachedTrendingSongs: Track[] | null = null;
@@ -54,22 +57,44 @@ const TRENDING_CACHE_TTL = 5 * 60 * 1000; // 5 minutes
 
 export function TrendingSection() {
   const location = useLocation();
-  // Initialize state directly from navigation state if available
-  const [activeTab, setActiveTab] = useState<TabType>(() => {
-    if (location.state && (location.state as any).tab) {
-      return (location.state as any).tab;
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const resolveInitialTab = (): TabType => {
+    const paramTab = searchParams.get("tab") as TabType | null;
+    if (paramTab && (paramTab === "songs" || paramTab === "artists" || paramTab === "albums")) {
+      return paramTab;
+    }
+    const stateTab = (location.state as { tab?: TabType } | null)?.tab;
+    if (stateTab && (stateTab === "songs" || stateTab === "artists" || stateTab === "albums")) {
+      return stateTab;
     }
     return "songs";
-  });
+  };
 
-  // Keep the effect for subsequent navigation updates
+  const [activeTab, setActiveTab] = useState<TabType>(resolveInitialTab);
+
+  // Sync tab with URL query (?tab=albums) & navigation state so Back returns cleanly to Hot Albums
   useEffect(() => {
-    if (location.state && (location.state as any).tab) {
-      setActiveTab((location.state as any).tab);
+    const paramTab = searchParams.get("tab") as TabType | null;
+    const stateTab = (location.state as { tab?: TabType } | null)?.tab;
+    const nextTab = paramTab || stateTab;
+    if (nextTab && (nextTab === "songs" || nextTab === "artists" || nextTab === "albums")) {
+      setActiveTab(nextTab);
     }
-  }, [location.state]);
+  }, [location.state, searchParams]);
 
-  const { currentTrack, isPlaying, playTrack, togglePlay } = usePlayer();
+  const handleTabChange = (tab: TabType) => {
+    setActiveTab(tab);
+    const next = new URLSearchParams(searchParams);
+    if (tab === "songs") {
+      next.delete("tab");
+    } else {
+      next.set("tab", tab);
+    }
+    setSearchParams(next, { replace: true });
+  };
+
+  const { currentTrack, isPlaying, playTrack, togglePlay, setQueue } = usePlayer();
   const { toggleFavorite, isFavorite } = useMongoFavorites();
   const [trendingSongs, setTrendingSongs] = useState<Track[]>(cachedTrendingSongs || []);
   const [topArtists, setTopArtists] = useState<JioSaavnArtist[]>(cachedTopArtists || []);
@@ -98,9 +123,19 @@ export function TrendingSection() {
         Promise.all(POPULAR_ARTIST_NAMES.map(name => jiosaavnApi.searchArtists(name).then(res => res?.artists?.[0] || null)))
       ]);
 
-      // Process Songs
-      const filteredSongs = (trendingRes?.songs || []).filter(song => song.hasLyrics === true);
-      const uniqueSongs = deduplicateSongs(filteredSongs).slice(0, 12); //Keep 12
+      // Process Songs: keep Trending Pop devotional-free & strictly deduplicate same song title
+      const nonDevotionalTrending = (trendingRes?.songs || []).filter(
+        (song) => song.hasLyrics === true && !isDevotionalContent(song.title, song.artist, song.album)
+      );
+      const seenTitles = new Set<string>();
+      const uniqueSongs = deduplicateSongs(nonDevotionalTrending)
+        .filter((song) => {
+          const tKey = normalizeTitle(song.title);
+          if (!tKey || seenTitles.has(tKey)) return false;
+          seenTitles.add(tKey);
+          return true;
+        })
+        .slice(0, 12); //Keep 12
       const songs = uniqueSongs.map(jiosaavnToTrack);
       setTrendingSongs(songs);
 
@@ -121,53 +156,94 @@ export function TrendingSection() {
     }
   };
 
-  // 2. Background loading: Albums (Heavy)
+  // 2. Background loading: Albums (Progressive)
   const loadAlbums = async () => {
     // Use cache if fresh
-    if (cachedHotAlbums && (Date.now() - trendingCacheTimestamp < TRENDING_CACHE_TTL)) {
+    if (cachedHotAlbums && cachedHotAlbums.length > 0 && (Date.now() - trendingCacheTimestamp < TRENDING_CACHE_TTL)) {
       setHotAlbums(cachedHotAlbums);
       setIsAlbumsLoading(false);
       return;
     }
 
-    setIsAlbumsLoading(!cachedHotAlbums); // Show loading skeleton only on first load
+    setIsAlbumsLoading(!cachedHotAlbums);
     try {
-      // a) Dhurandhar
-      const dhurandharRes = await jiosaavnApi.searchSongs("Dhurandhar").catch(() => null);
-      let dhurandharAlbum = null;
-      if (dhurandharRes?.songs?.length) {
-        const dhSongs = dhurandharRes.songs.filter(s => s.title.includes("Dhurandhar") || s.album?.includes("Dhurandhar"));
-        if (dhSongs.length > 0) {
-          dhurandharAlbum = {
-            id: "dhurandhar_special_album",
-            title: "Dhurandhar",
-            artist: "Shashwat Sachdev & More",
-            coverUrl: dhSongs[0].coverUrl,
-            songCount: dhSongs.length,
-            tracks: dhSongs.map(jiosaavnToTrack),
-            isFeatured: true
-          };
-        }
-      }
+      let dhurandharAlbum: any = null;
+      const dhurandharPromise = jiosaavnApi
+        .searchSongs("Dhurandhar", 1, 25)
+        .then((res) => {
+          if (res?.songs?.length) {
+            const dhSongs = cleanCollectionSongs(
+              res.songs.filter(
+                (s) =>
+                  s.title.toLowerCase().includes("dhurandhar") ||
+                  s.album?.toLowerCase().includes("dhurandhar")
+              ),
+              25
+            );
+            if (dhSongs.length > 0) {
+              dhurandharAlbum = {
+                id: "dhurandhar_special_album",
+                title: "Dhurandhar",
+                artist: "Shashwat Sachdev & More",
+                coverUrl: dhSongs[0].coverUrl,
+                year: dhSongs[0].year || "2025",
+                songCount: dhSongs.length,
+                songs: dhSongs,
+                tracks: dhSongs.map(jiosaavnToTrack),
+                isFeatured: true,
+              };
+            }
+          }
+        })
+        .catch(() => null);
 
-      // b) Featured Albums
-      const featuredAlbums = await jiosaavnApi.getFeaturedAlbums();
-      const formattedFeatured = featuredAlbums.map(album => ({
-        ...album,
-        tracks: album.songs.map(jiosaavnToTrack)
-      }));
+      const formatAlbums = (rawList: any[]) => {
+        const formatted = rawList.map((album) => ({
+          ...album,
+          tracks: (album.songs || []).map(jiosaavnToTrack),
+        }));
+        const hasDhurandhar = formatted.some((a) =>
+          a.title?.toLowerCase().includes("dhurandhar")
+        );
+        return dhurandharAlbum && !hasDhurandhar
+          ? [dhurandharAlbum, ...formatted]
+          : formatted;
+      };
 
-      // Combine
-      const albums = dhurandharAlbum ? [dhurandharAlbum, ...formattedFeatured] : formattedFeatured;
-      setHotAlbums(albums);
+      const [, featuredAlbums] = await Promise.all([
+        dhurandharPromise,
+        jiosaavnApi.getFeaturedAlbums((partial) => {
+          const formatted = formatAlbums(partial);
+          setHotAlbums(formatted);
+          cachedHotAlbums = formatted;
+          setIsAlbumsLoading(false);
+        }),
+      ]);
 
-      // Update cache
-      cachedHotAlbums = albums;
-
+      const finalAlbums = formatAlbums(featuredAlbums);
+      setHotAlbums(finalAlbums);
+      cachedHotAlbums = finalAlbums;
     } catch (err) {
       console.error("Error loading albums:", err);
     } finally {
-      setIsAlbumsLoading(false); // Reveal albums when ready
+      setIsAlbumsLoading(false);
+    }
+  };
+
+  const handleQuickPlayAlbum = async (album: any) => {
+    if (!album) return;
+    let albumTracks: Track[] = album.tracks || [];
+    if (albumTracks.length === 0 && album.id) {
+      try {
+        const full = await jiosaavnApi.getAlbum(album.id);
+        albumTracks = (full.songs || []).map(jiosaavnToTrack);
+      } catch (err) {
+        console.error("Quick play album failed:", err);
+      }
+    }
+    if (albumTracks.length > 0) {
+      setQueue(albumTracks);
+      playTrack(albumTracks[0]);
     }
   };
 
@@ -200,7 +276,7 @@ export function TrendingSection() {
           return (
             <button
               key={tab}
-              onClick={() => setActiveTab(tab)}
+              onClick={() => handleTabChange(tab)}
               className={cn(
                 "relative flex items-center gap-2 px-4 py-2.5 rounded-xl font-medium text-sm transition-all duration-300",
                 isActive
@@ -277,11 +353,12 @@ export function TrendingSection() {
                 </button>
               </div>
               <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-6">
-                {(isAlbumsLoading ? Array(5).fill(null) : hotAlbums.slice(0, visibleAlbums)).map((album, index) => (
+                {(isAlbumsLoading ? Array(10).fill(null) : hotAlbums.slice(0, visibleAlbums)).map((album, index) => (
                   <TrendingAlbumCard
                     key={album?.id || index}
                     album={album}
                     rank={index + 1}
+                    onQuickPlay={handleQuickPlayAlbum}
                   />
                 ))}
               </div>
@@ -403,6 +480,7 @@ function TrendingSongCard({
             </p>
             <Link
               to={`/artist/${song.artistId}`}
+              state={{ preloadedArtist: { id: song.artistId, name: song.artist } }}
               className="text-xs text-muted-foreground hover:text-primary transition-colors truncate block"
             >
               {song.artist}
@@ -460,7 +538,7 @@ function TrendingArtistCard({ artist, rank }: { artist: JioSaavnArtist; rank: nu
   };
 
   return (
-    <Link to={`/artist/${artist.id}`}>
+    <Link to={`/artist/${artist.id}`} state={{ preloadedArtist: artist }}>
       <GlassCard className="p-4 text-center group hover:scale-105 transition-all duration-300" hover>
         <div className="relative mx-auto w-20 h-20 mb-3">
           <img
@@ -490,7 +568,15 @@ function TrendingArtistCard({ artist, rank }: { artist: JioSaavnArtist; rank: nu
 }
 
 // Trending AlbumCard
-function TrendingAlbumCard({ album, rank }: { album: any; rank: number }) {
+function TrendingAlbumCard({
+  album,
+  rank,
+  onQuickPlay,
+}: {
+  album: any;
+  rank: number;
+  onQuickPlay?: (album: any) => void;
+}) {
   const navigate = useNavigate();
 
   if (!album) {
@@ -504,33 +590,67 @@ function TrendingAlbumCard({ album, rank }: { album: any; rank: number }) {
   }
 
   const handleClick = () => {
-    navigate(`/album/${album.id}`);
+    navigate(`/album/${encodeURIComponent(album.id)}`, {
+      state: { preloadedAlbum: album, fromTab: "albums" },
+    });
   };
 
+  const trackTotal = album.tracks?.length || album.songCount || 0;
+  const collage: string[] | undefined =
+    album.collageCovers?.length >= 4 ? album.collageCovers.slice(0, 4) : undefined;
+
   return (
-    <GlassCard className="p-3 group hover:scale-105 transition-all duration-300 cursor-pointer" hover onClick={handleClick}>
-      <div className="relative mb-3 aspect-square rounded-xl overflow-hidden">
-        <img
-          src={album.coverUrl}
-          alt={album.title}
-          className="w-full h-full object-cover transition-transform group-hover:scale-110"
-        />
+    <GlassCard className="p-3 group hover:scale-[1.03] transition-all duration-300 cursor-pointer" hover onClick={handleClick}>
+      <div className="relative mb-3 aspect-square rounded-xl overflow-hidden bg-muted">
+        {collage ? (
+          <div className="grid grid-cols-2 grid-rows-2 w-full h-full transition-transform duration-500 group-hover:scale-105">
+            {collage.map((src, i) => (
+              <img key={i} src={src} alt="" className="w-full h-full object-cover" />
+            ))}
+          </div>
+        ) : (
+          <img
+            src={album.coverUrl}
+            alt={album.title}
+            className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-110"
+          />
+        )}
+
         {rank <= 3 && (
           <div className="absolute top-2 left-2 w-6 h-6 rounded-full bg-gradient-to-br from-cyan-500 to-emerald-500 flex items-center justify-center text-xs font-bold text-white shadow-lg">
             {rank}
           </div>
         )}
-        <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-center pb-4">
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-full bg-primary/90 text-primary-foreground text-xs font-medium">
-            <ListPlus className="w-3 h-3" /> View Album
-          </div>
+
+        {album.isRealAlbum && (
+          <span className="absolute top-2 right-2 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-black/60 text-white/90 backdrop-blur-md border border-white/15">
+            {album.year || "Album"}
+          </span>
+        )}
+
+        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/20 to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end justify-between p-3">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/15 backdrop-blur-md text-white text-[11px] font-medium border border-white/15">
+            <ListPlus className="w-3 h-3" /> Open
+          </span>
+          {onQuickPlay && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation();
+                onQuickPlay(album);
+              }}
+              className="w-9 h-9 rounded-full bg-primary text-primary-foreground flex items-center justify-center shadow-lg hover:scale-110 transition-transform"
+              title="Play Album"
+            >
+              <Play className="w-4 h-4 fill-current ml-0.5" />
+            </button>
+          )}
         </div>
       </div>
       <p className="font-medium text-sm truncate group-hover:text-primary transition-colors">
         {album.title}
       </p>
       <p className="text-xs text-muted-foreground truncate">{album.artist}</p>
-      <p className="text-xs text-muted-foreground/70">{album.songCount} tracks</p>
+      <p className="text-xs text-muted-foreground/70">{trackTotal} tracks</p>
     </GlassCard>
   );
 }

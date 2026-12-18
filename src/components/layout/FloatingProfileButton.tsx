@@ -39,7 +39,7 @@ export function FloatingProfileButton({ showSignOut = false }: FloatingProfileBu
   if (!user) return null;
 
   return (
-    <div className="fixed top-4 right-4 z-50 flex items-center gap-3">
+    <div className="fixed top-4 right-4 z-50 hidden md:flex items-center gap-3">
       {/* Floating Sign Out Button - only when sidebar is collapsed */}
       {showSignOut && (
         <button

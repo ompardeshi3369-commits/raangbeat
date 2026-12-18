@@ -25,6 +25,7 @@ export function ParticleBackground({
   }>>([]);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.innerWidth < 768) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
 
@@ -130,7 +131,7 @@ export function ParticleBackground({
   return (
     <canvas
       ref={canvasRef}
-      className={cn("fixed inset-0 pointer-events-none", className)}
+      className={cn("hidden md:block fixed inset-0 pointer-events-none", className)}
       style={{ zIndex: 0 }}
     />
   );

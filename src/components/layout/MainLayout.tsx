@@ -1,5 +1,6 @@
 import { ReactNode, useState } from "react";
 import { AppSidebar } from "./AppSidebar";
+import { MobileBottomNav } from "./MobileBottomNav";
 import { FloatingProfileButton } from "./FloatingProfileButton";
 import { useAuth } from "@/contexts/AuthContext";
 import { usePlayer } from "@/contexts/PlayerContext";
@@ -25,11 +26,12 @@ export function MainLayout({ children }: MainLayoutProps) {
       {/* Global mood background across all pages */}
       <MoodBackground mood={currentMood} isPlaying={isPlaying} />
       <AppSidebar onCollapsedChange={setSidebarCollapsed} />
+      <MobileBottomNav />
       <FloatingProfileButton showSignOut={sidebarCollapsed} />
       <main
         className={cn(
-          "flex-1 transition-all duration-300 relative z-10",
-          sidebarCollapsed ? "ml-16" : "ml-64"
+          "flex-1 min-w-0 transition-all duration-300 relative z-10 pb-20 md:pb-0",
+          sidebarCollapsed ? "ml-0 md:ml-16" : "ml-0 md:ml-64"
         )}
       >
         {children}

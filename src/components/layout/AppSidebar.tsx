@@ -47,7 +47,7 @@ export function AppSidebar({ onCollapsedChange }: AppSidebarProps) {
     <>
       <aside
         className={cn(
-          "fixed left-0 top-0 h-full z-40 flex flex-col transition-all duration-300 ease-out",
+          "fixed left-0 top-0 h-full z-40 hidden md:flex flex-col transition-all duration-300 ease-out",
           "bg-sidebar-background/95 backdrop-blur-xl border-r border-sidebar-border",
           collapsed ? "w-16" : "w-64"
         )}

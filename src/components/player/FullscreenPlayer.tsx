@@ -855,7 +855,7 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
       {/* ════ TOP NAV BAR ═══════════════════════════════════════════════════ */}
       <div
         className={cn(
-          "absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-6 pt-5 transition-all duration-500",
+          "absolute top-0 left-0 right-0 z-20 flex items-center justify-between px-4 sm:px-6 pt-4 sm:pt-5 transition-all duration-500",
           showContent ? "opacity-100 translate-y-0" : "opacity-0 -translate-y-3"
         )}
       >
@@ -867,9 +867,9 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
           <ChevronDown className="w-5 h-5 text-white/70" />
         </button>
 
-        <div className="flex items-center gap-2.5">
+        <div className="flex items-center gap-2 sm:gap-2.5">
           {/* Visual Mode Switcher Pill */}
-          <div className="hidden sm:flex items-center p-1 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-xl">
+          <div className="flex items-center p-1 rounded-full bg-white/[0.06] border border-white/10 backdrop-blur-xl">
             {(
               [
                 { id: "lyrics", label: "Lyrics", icon: AlignLeft },
@@ -884,7 +884,7 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
                   key={mode.id}
                   onClick={() => setVisualMode(mode.id)}
                   className={cn(
-                    "flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-semibold tracking-wide transition-all duration-300",
+                    "flex items-center gap-1 sm:gap-1.5 px-2.5 py-1 sm:px-3 sm:py-1.5 rounded-full text-[11px] font-semibold tracking-wide transition-all duration-300",
                     active
                       ? "bg-white text-[#07070b] shadow-[0_0_16px_rgba(255,255,255,0.45)]"
                       : "text-white/50 hover:text-white/85"
@@ -928,7 +928,7 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
       {/* ════ MAIN CONTENT CONTAINER (PERFECTLY CENTERED & BALANCED) ════════ */}
       <div
         className={cn(
-          "relative z-10 h-full w-full max-w-6xl mx-auto flex items-center px-6 sm:px-10 lg:px-14 gap-8 lg:gap-14 overflow-hidden transition-all duration-500",
+          "relative z-10 h-full w-full max-w-6xl mx-auto flex flex-col lg:flex-row items-center px-3 sm:px-10 lg:px-14 pt-16 pb-20 lg:py-0 gap-4 lg:gap-14 overflow-hidden transition-all duration-500",
           visualMode === "focus" ? "justify-center" : "justify-between"
         )}
       >
@@ -950,7 +950,7 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
               if (scrollRafRef.current) cancelAnimationFrame(scrollRafRef.current);
             }}
             className={cn(
-              "relative flex-[1.15] max-w-2xl h-[76vh] overflow-y-auto overflow-x-hidden fs-scroll-hide px-6 sm:px-8 focus:outline-none",
+              "relative w-full lg:w-auto flex-1 lg:flex-[1.15] max-w-2xl h-[calc(100dvh-11rem)] lg:h-[76vh] overflow-y-auto overflow-x-hidden fs-scroll-hide px-3 sm:px-8 focus:outline-none",
               showContent ? "opacity-100 translate-x-0" : "opacity-0 -translate-x-6"
             )}
             style={{
@@ -982,7 +982,7 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
                     data-lyric={index}
                     onClick={() => isClickable && seekTo(line.time)}
                     className={cn(
-                      "lyric-line max-w-[93%] text-2xl sm:text-3xl lg:text-[2.65rem] font-black leading-[1.28] tracking-tight select-none",
+                      "lyric-line max-w-[93%] text-xl sm:text-3xl lg:text-[2.65rem] font-black leading-[1.28] tracking-tight select-none",
                       isClickable ? "cursor-pointer" : "cursor-default"
                     )}
                     style={{
@@ -1044,8 +1044,10 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
         {/* ── RIGHT: PHYSICAL VINYL JACKET + AESTHETIC STUDIO CONTROLS ───── */}
         <div
           className={cn(
-            "flex flex-col items-center justify-center gap-4 pb-4 transition-all duration-600",
-            visualMode === "focus" ? "w-full max-w-md scale-105" : "flex-[0.85] max-w-sm",
+            "flex-col items-center justify-center gap-3 sm:gap-4 pb-4 transition-all duration-600",
+            visualMode === "focus"
+              ? "flex w-full max-w-md max-h-[calc(100dvh-8.5rem)] lg:max-h-none overflow-y-auto lg:overflow-visible fs-scroll-hide py-2 lg:py-0 lg:scale-105"
+              : "hidden lg:flex flex-[0.85] max-w-sm",
             showContent ? "opacity-100 translate-y-0" : "opacity-0 translate-y-6"
           )}
         >
@@ -1338,13 +1340,46 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
         </div>
       </div>
 
+      {/* ════ MOBILE MINI TRANSPORT BAR (Lyrics / Mood mode on < lg phones) ════ */}
+      {visualMode !== "focus" && showContent && (
+        <div
+          className="fixed bottom-4 left-4 z-40 flex lg:hidden items-center gap-1.5 px-2.5 py-1.5 rounded-full border border-white/15 shadow-xl"
+          style={{
+            background: "rgba(255, 255, 255, 0.08)",
+            backdropFilter: "blur(20px)",
+          }}
+        >
+          <button
+            onClick={previousTrack}
+            className="p-2 rounded-full text-white/75 hover:text-white active:scale-90 transition-all"
+            title="Previous"
+          >
+            <SkipBack className="w-4 h-4" />
+          </button>
+          <button
+            onClick={togglePlay}
+            className="w-9 h-9 rounded-full bg-white text-[#07070b] flex items-center justify-center shadow active:scale-95 transition-transform"
+            title={isPlaying ? "Pause" : "Play"}
+          >
+            {isPlaying ? <Pause className="w-4 h-4 fill-current" /> : <Play className="w-4 h-4 fill-current ml-0.5" />}
+          </button>
+          <button
+            onClick={nextTrack}
+            className="p-2 rounded-full text-white/75 hover:text-white active:scale-90 transition-all"
+            title="Next"
+          >
+            <SkipForward className="w-4 h-4" />
+          </button>
+        </div>
+      )}
+
       {/* ════ INTERACTIVE "UP NEXT" QUEUE PILL & DRAWER ═════════════════════ */}
       {upcomingTracks.length > 0 && showContent && (
-        <div className="fixed bottom-5 right-6 z-40 flex flex-col items-end gap-2">
+        <div className="fixed bottom-4 right-4 lg:bottom-5 lg:right-6 z-40 flex flex-col items-end gap-2">
           {/* Expandable Mini Queue Drawer */}
           {showQueue && (
             <div
-              className="w-72 rounded-2xl p-3 border border-white/12 shadow-2xl overflow-hidden"
+              className="w-[calc(100vw-2rem)] max-w-72 rounded-2xl p-3 border border-white/12 shadow-2xl overflow-hidden"
               style={{
                 background: "rgba(12, 12, 18, 0.85)",
                 backdropFilter: "blur(24px)",
@@ -1435,7 +1470,7 @@ export function FullscreenPlayer({ isOpen, onClose }: FullscreenPlayerProps) {
               alt=""
               className="w-7 h-7 rounded-full object-cover border border-white/20"
             />
-            <div className="text-left max-w-[140px]">
+            <div className="text-left max-w-[95px] sm:max-w-[140px]">
               <p className="text-[9px] uppercase tracking-[0.18em] text-white/40 font-semibold leading-none">
                 Up Next
               </p>

@@ -127,6 +127,7 @@
 @layer base {
   * {
     @apply border-border;
+    -webkit-tap-highlight-color: transparent;
   }
 
   html {
@@ -135,6 +136,7 @@
     background: #08010f;
     overscroll-behavior: none;
     overflow: hidden;
+    overflow-x: clip;
     /* SPA — page never scrolls, only inner containers */
   }
 
@@ -143,18 +145,22 @@
     background: #08010f;
     background-image: linear-gradient(180deg, #08010f 0%, #0f0914 50%, #08010f 100%);
     min-height: 100vh;
+    min-height: 100dvh;
     overscroll-behavior: none;
     overflow: hidden;
+    overflow-x: clip;
     /* prevents page-level scrollbar from flashing */
   }
 
   #root {
     background: inherit;
     min-height: 100vh;
+    min-height: 100dvh;
     overflow-y: auto;
     /* root scrolls instead of body */
     overflow-x: hidden;
     height: 100vh;
+    height: 100dvh;
     touch-action: pan-y;               /* let browser handle touchpad/touch natively */
     -webkit-overflow-scrolling: touch; /* momentum scrolling on WebKit */
   }

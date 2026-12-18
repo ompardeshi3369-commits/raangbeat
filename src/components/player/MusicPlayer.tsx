@@ -135,7 +135,7 @@ export function MusicPlayer() {
 
   return (
     <>
-      <div className="fixed bottom-3 left-3 right-3 z-50 pointer-events-none">
+      <div className="fixed bottom-[66px] md:bottom-3 left-2.5 right-2.5 md:left-3 md:right-3 z-50 pointer-events-none">
         <div
           className={cn(
             "pointer-events-auto relative mx-auto max-w-6xl rounded-2xl overflow-hidden",

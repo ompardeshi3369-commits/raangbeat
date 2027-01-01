@@ -93,9 +93,9 @@ export function AIRecommendations({ allTracks }: AIRecommendationsProps) {
         ...(searchResult?.songs || []),
       ];
 
-      // Filter: must have lyrics, must match mood keywords, no remixes
+      // Filter: must have playable audio, match mood keywords, no remixes
       const filtered = allSongs.filter((s: JioSaavnTrack) => {
-        if (!s.hasLyrics) return false;
+        if (!s.audioUrl) return false;
         const titleLower = s.title.toLowerCase();
         if (titleLower.includes("remix") || titleLower.includes("mashup") || titleLower.includes("lofi")) return false;
         // Validate the song actually matches the target mood

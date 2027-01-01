@@ -125,7 +125,7 @@ export function TrendingSection() {
 
       // Process Songs: keep Trending Pop devotional-free & strictly deduplicate same song title
       const nonDevotionalTrending = (trendingRes?.songs || []).filter(
-        (song) => song.hasLyrics === true && !isDevotionalContent(song.title, song.artist, song.album)
+        (song) => Boolean(song.audioUrl) && !isDevotionalContent(song.title, song.artist, song.album)
       );
       const seenTitles = new Set<string>();
       const uniqueSongs = deduplicateSongs(nonDevotionalTrending)

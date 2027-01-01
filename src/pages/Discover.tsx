@@ -176,9 +176,9 @@ export default function Discover() {
       // Random page 1-4 for fresh songs every visit
       const page = Math.floor(Math.random() * 4) + 1;
       const result = await jiosaavnApi.getTrending(page, 40);
-      // Filter: must have lyrics AND be original (no mashups/remixes)
+      // Filter: playable audio AND original songs (no mashups/remixes)
       const songs = deduplicateSongs(
-        (result.songs || []).filter(s => s.hasLyrics === true && isOriginalSong(s.title))
+        (result.songs || []).filter(s => Boolean(s.audioUrl) && isOriginalSong(s.title))
       ) as JioSaavnTrack[];
       setTrending(songs);
       setTrendingPage(page);
@@ -194,7 +194,7 @@ export default function Discover() {
     try {
       const nextPage = trendingPage + 1;
       const result = await jiosaavnApi.getTrending(nextPage, 20);
-      const filtered = (result.songs || []).filter(s => s.hasLyrics === true);
+      const filtered = (result.songs || []).filter(s => Boolean(s.audioUrl) && isOriginalSong(s.title));
       if (filtered.length > 0) {
         setTrending(prev => [...prev, ...filtered]);
         setTrendingPage(nextPage);
@@ -212,9 +212,9 @@ export default function Discover() {
       // Random page 1-3 for fresh songs every visit
       const page = Math.floor(Math.random() * 3) + 1;
       const result = await jiosaavnApi.getNewReleases(page, 40);
-      // Filter: must have lyrics AND be original (no mashups/remixes)
+      // Filter: playable audio AND original songs (no mashups/remixes)
       const songs = deduplicateSongs(
-        (result.songs || []).filter(s => s.hasLyrics === true && isOriginalSong(s.title))
+        (result.songs || []).filter(s => Boolean(s.audioUrl) && isOriginalSong(s.title))
       ) as JioSaavnTrack[];
       setNewReleases(songs);
       setNewReleasesPage(page);
@@ -230,7 +230,7 @@ export default function Discover() {
     try {
       const nextPage = newReleasesPage + 1;
       const result = await jiosaavnApi.getNewReleases(nextPage, 24);
-      const filtered = (result.songs || []).filter(s => s.hasLyrics === true);
+      const filtered = (result.songs || []).filter(s => Boolean(s.audioUrl) && isOriginalSong(s.title));
       if (filtered.length > 0) {
         setNewReleases(prev => [...prev, ...filtered]);
         setNewReleasesPage(nextPage);

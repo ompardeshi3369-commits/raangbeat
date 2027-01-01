@@ -306,16 +306,7 @@ export default function Home() {
         // Random page 1-4 so every visit shows different songs
         const rp = () => Math.floor(Math.random() * 4) + 1;
 
-        const [
-          trendingRes,
-          newReleasesRes,
-          romanticRes,
-          partyRes,
-          chillRes,
-          workoutRes,
-          devotionalRes,
-          popRes
-        ] = await Promise.all([
+        const results = await Promise.allSettled([
           jiosaavnApi.getTrending(rp(), 40),
           jiosaavnApi.getNewReleases(rp(), 40),
           jiosaavnApi.getSongsByMood("romantic", rp(), 20),
@@ -326,17 +317,20 @@ export default function Home() {
           jiosaavnApi.searchSongs("latest bollywood hindi", rp(), 20),
         ]);
 
-        // Combine and filter — only original songs with lyrics, no mashups
+        const pickSongs = (idx: number) =>
+          results[idx]?.status === "fulfilled" ? (results[idx].value?.songs || []) : [];
+
+        // Combine and filter — playable original songs, no mashups
         const allSongs = [
-          ...(trendingRes?.songs || []),
-          ...(newReleasesRes?.songs || []),
-          ...(romanticRes?.songs || []),
-          ...(partyRes?.songs || []),
-          ...(chillRes?.songs || []),
-          ...(workoutRes?.songs || []),
-          ...(devotionalRes?.songs || []),
-          ...(popRes?.songs || []),
-        ].filter(song => song.hasLyrics && isOriginalSong(song.title));
+          ...pickSongs(0),
+          ...pickSongs(1),
+          ...pickSongs(2),
+          ...pickSongs(3),
+          ...pickSongs(4),
+          ...pickSongs(5),
+          ...pickSongs(6),
+          ...pickSongs(7),
+        ].filter(song => Boolean(song.audioUrl) && isOriginalSong(song.title));
 
         // Deduplicate + shuffle for fresh order every visit
         const uniqueSongs = deduplicateSongs(allSongs);
@@ -354,7 +348,7 @@ export default function Home() {
         );
         const initialQueue = nonDevotional.length > 0 ? nonDevotional : tracks;
         setQueue((prev) => (prev.length > 0 ? prev : initialQueue));
-        
+
         // Save to cache so next visit is instant!
         cachedHomeTracks = tracks;
       } catch (error) {
@@ -392,7 +386,7 @@ export default function Home() {
       const newSongs = [
         ...(trendingRes?.songs || []),
         ...(newReleasesRes?.songs || []),
-      ].filter(s => s.hasLyrics && isOriginalSong(s.title));
+      ].filter(s => Boolean(s.audioUrl) && isOriginalSong(s.title));
 
       if (newSongs.length === 0) {
         setHasMore(false);
@@ -817,33 +811,33 @@ function TrackCard({ track, allTracks, onAddToPlaylist }: { track: Track; allTra
     >
       <div className="relative group cursor-pointer flex-shrink-0" onClick={handleCardPlay}>
         <img src={track.coverUrl} alt={track.title} loading="lazy" className="w-12 h-12 rounded-lg object-cover" />
-          {isActive && isPlaying && (
-            <div className="absolute inset-0 rounded-lg border-2 border-primary animate-pulse" />
-          )}
-          <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg">
-            {isActive && isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
-          </div>
+        {isActive && isPlaying && (
+          <div className="absolute inset-0 rounded-lg border-2 border-primary animate-pulse" />
+        )}
+        <div className="absolute inset-0 flex items-center justify-center bg-black/40 opacity-0 group-hover:opacity-100 transition-opacity rounded-lg">
+          {isActive && isPlaying ? <Pause className="w-5 h-5" /> : <Play className="w-5 h-5 ml-0.5" />}
         </div>
-        <div className="flex-1 min-w-0">
-          <p className={cn("font-medium transition-colors text-sm leading-tight truncate", isActive && "text-primary")} title={track.title}>
-            {track.title}
-          </p>
-          <Link to={`/artist/${track.artistId}`} className="text-xs text-muted-foreground hover:text-primary transition-colors block truncate" title={track.artist}>
-            {track.artist}
-          </Link>
-          {track.mood && (
-            <span className={cn(
-              "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full mt-1",
-              track.mood === "romantic" && "bg-pink-500/20 text-pink-400",
-              track.mood === "chill" && "bg-green-500/20 text-green-400",
-              track.mood === "party" && "bg-purple-500/20 text-purple-400",
-              track.mood === "devotional" && "bg-orange-500/20 text-orange-400",
-              track.mood === "workout" && "bg-red-500/20 text-red-400",
-            )}>
-              {moodEmojis[track.mood]} {track.mood}
-            </span>
-          )}
-        </div>
+      </div>
+      <div className="flex-1 min-w-0">
+        <p className={cn("font-medium transition-colors text-sm leading-tight truncate", isActive && "text-primary")} title={track.title}>
+          {track.title}
+        </p>
+        <Link to={`/artist/${track.artistId}`} className="text-xs text-muted-foreground hover:text-primary transition-colors block truncate" title={track.artist}>
+          {track.artist}
+        </Link>
+        {track.mood && (
+          <span className={cn(
+            "inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded-full mt-1",
+            track.mood === "romantic" && "bg-pink-500/20 text-pink-400",
+            track.mood === "chill" && "bg-green-500/20 text-green-400",
+            track.mood === "party" && "bg-purple-500/20 text-purple-400",
+            track.mood === "devotional" && "bg-orange-500/20 text-orange-400",
+            track.mood === "workout" && "bg-red-500/20 text-red-400",
+          )}>
+            {moodEmojis[track.mood]} {track.mood}
+          </span>
+        )}
+      </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
         <AnimatedActionButton
           type="playlist"

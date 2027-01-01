@@ -76,7 +76,7 @@ export function QueueModal({ isOpen, onClose }: QueueModalProps) {
       const merged = deduplicateSongs([...artistSongs, ...moodSongs]) as JioSaavnTrack[];
       const filtered = merged
         .filter((s) => {
-          if (queueIds.has(s.id) || !s.hasLyrics) return false;
+          if (queueIds.has(s.id) || !s.audioUrl) return false;
           const isCandidateDevotional = isDevotionalContent(s.title, s.artist, s.album);
           if (!isSourceDevotional && isCandidateDevotional) return false;
           if (isSourceDevotional && !isCandidateDevotional) return false;
